@@ -11,7 +11,7 @@ Name: **Daily huddle** (formerly "Daily Transaction Review"; existing installs c
 > Roll my budget tracker into the new month: create bill instances and bucket rows, carry over unpaid one-offs, create the planned spending-account transfer, and build this month's Budget Plan PDF.
 
 **Month-end report (last day of the month)**
-> Read settings.reports. If page is true, refresh my Budget Dashboard Page for this month (same Page every month, per GrokBudgetTracker templates/DASHBOARD.md) and send me the link. If pdf is true, also build the Monthly Budget Plan and Where the Money Went PDFs from dashboard_snapshot and send them. Add a 3-line summary: income received vs expected, bills left, and any bucket over budget.
+> Read settings.reports. If page is true, refresh my Budget Dashboard Page for this month (same Page every month, per GrokBudgetTracker templates/DASHBOARD.md) and my Monthly Budget calendar Page if I have one (templates/MONTHLY_CALENDAR.md), and send me the link. If pdf is true, also build the Monthly Budget Plan and Where the Money Went PDFs from dashboard_snapshot and send them. Add a 3-line summary: income received vs expected, bills left, and any bucket over budget.
 
 ## Low balance watch
 Name: **Low balance watch**. Schedule: every 4 hours during the day, suggested 8:00 AM, 12:00 PM, 4:00 PM and 8:00 PM local time. Prompt:

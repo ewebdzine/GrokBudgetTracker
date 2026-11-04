@@ -33,3 +33,5 @@ python3 build_blank.py --out sample/output
 - **Blank templates**: `blank_template.fixed_bills`, `one_off_groups`, `budgets`, `income`.
 - The HTML styling is the `CSS` string in `build_reports.py`; PDF styles are the `ParagraphStyle`/`TableStyle` definitions.
 - `config.json` is git-ignored because it usually holds your real labels.
+
+- `monthly-calendar.canvas.tsx` + `MONTHLY_CALENDAR.md`: Monthly Budget Page in a calendar view with a month switch (sample data only).

@@ -25,6 +25,8 @@ A personal **budget + debt-snowball tracker** that runs inside **Grok Bot**, wit
 ## What you get
 **Interactive dashboard Page (default).** A Grok Bot Page refreshed each month: headline metrics, bills with status, bucket bars, income expected vs received, the needs-review queue per account, and the debt snowball, with switchable views. See [docs/images/dashboard-page.md](docs/images/dashboard-page.md) and [templates/DASHBOARD.md](templates/DASHBOARD.md).
 
+**Monthly Budget calendar Page.** A calendar of the month with a month switch: income and bills on the day they land (paid on the paid date, unpaid on the due date), daily bucket spend, a weekly In / Out / Running column that shades red when the month runs negative, an undated strip, and summary tables. See [templates/MONTHLY_CALENDAR.md](templates/MONTHLY_CALENDAR.md).
+
 **Printable PDFs (optional).** Rendered from the same month's data (fake sample shown):
 
 | Monthly Budget Plan | Where the Money Went |

@@ -61,7 +61,7 @@ The bot asks **one question at a time** (a choice widget with a typed answer). O
 
 ## 7. Reports: Page, PDF or both
 Grok asks one question with three options:
-- `Interactive Page` (default): a Grok Bot Page with this month's dashboard, refreshed in place each month ([templates/DASHBOARD.md](templates/DASHBOARD.md));
+- `Interactive Page` (default): a Grok Bot Page with this month's dashboard, refreshed in place each month ([templates/DASHBOARD.md](templates/DASHBOARD.md)), plus an optional Monthly Budget calendar Page ([templates/MONTHLY_CALENDAR.md](templates/MONTHLY_CALENDAR.md));
 - `Printable PDF`: the Monthly Budget Plan and Where the Money Went PDFs;
 - `Both`.
 It saves the answer in `settings` as key `reports`, for example `{"page": true, "pdf": false}`. If PDFs are on, copy `templates/config.example.json` to `templates/config.json` and set labels and the bills/spending account ids. You can change this any time ("send me PDFs too").
