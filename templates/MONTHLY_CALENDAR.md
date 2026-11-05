@@ -11,7 +11,7 @@ The file in this repo holds **fake sample data** only. Each refresh Grok replace
   - Paid bills sit on the day they were **paid** and show the amount charged; unpaid bills sit on their **due** date.
   - Daily bucket spend in small red text under the day (display only, not counted in weekly totals).
   - Today is outlined in blue.
-- **Week column**: In, Out, Net, and a Running balance from the 1st (starting at $0). Weeks in the green when running ≥ 0; once negative they shade red, one step darker each week it gets worse.
+- **Week column**: In, Out, Net, and a Running balance from the 1st (starting at $0). **Out and Running include the weekly bucket line** (same math as [`weekly-snapshot.html`](weekly-snapshot.html)): past weeks = actual bucket spend that week; current + future = remaining set-aside (`Σ max(0, planned − spend-to-date)`) ÷ weeks left including this week. A small `incl. $X buckets` / `incl. $X buckets est.` note sits under Out. Week-column amounts (In, Out, Net, Running, bucket line) display as whole dollars; the set-aside is split in whole dollars with the remainder on the last remaining week so the column adds up. Daily bucket spend under each day stays display-only. Weeks in the green when running ≥ 0; once negative they shade red, one step darker each week it gets worse.
 - **Undated strip**: bills or income with no due day (or a date outside the month), with a total.
 - **Bucket line**: budgeted vs spent, and the month's projected net (current month, using budgeted buckets) or actual net (past month, using actual spend).
 - Below the calendar: Summary table (income, fixed, one-off, buckets, net), paid vs still-due table, notes, then Income, Fixed bills, One-off bills tables and bucket bars.
@@ -31,3 +31,7 @@ For each month shown (usually last month and this month), read-only through the 
 | `notes[]` | 1–3 plain sentences about anything unusual (expected income not in yet, unconfirmed bills). |
 
 Publish like the dashboard: `WriteCanvas` the first time (title "Monthly Budget"), save the `canvas_id` in `settings` key `monthly_calendar_canvas_id`, and update the same Page afterwards. Never put account numbers beyond the last 4, Plaid ids or keys in the data.
+
+## On phones
+The calendar grid is hard to read under ~700px even after it collapses to one column. For a mobile-friendly view of **one week** (receipt formula, day-by-day list, month trajectory, buckets), use the standalone HTML template [`weekly-snapshot.html`](weekly-snapshot.html) — same week boundaries **and** the same running-balance / bucket set-aside math as the Week column, documented in [WEEKLY_SNAPSHOT.md](WEEKLY_SNAPSHOT.md). Offer it when the user is on a phone or asks for "this week." The Page itself stays the full calendar; do not replace it.
+

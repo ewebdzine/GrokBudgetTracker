@@ -1,0 +1,205 @@
+{
+  "as_of": "Jan 14, 2026",
+  "title": "Weekly snapshot",
+  "subtitle": "Sample data · bucket set-aside ÷ weeks left",
+  "month": {
+    "label": "Jan 2026",
+    "year": 2026,
+    "month": 1,
+    "today": 14,
+    "past": false,
+    "income": [
+      {
+        "n": "Client A retainer",
+        "d": "2026-01-02",
+        "amt": 3000,
+        "rec": true,
+        "kind": "income"
+      },
+      {
+        "n": "Part-time paycheck",
+        "d": "2026-01-09",
+        "amt": 620,
+        "rec": true,
+        "kind": "income"
+      },
+      {
+        "n": "Client B retainer (expected)",
+        "d": "2026-01-15",
+        "amt": 1500,
+        "rec": false,
+        "kind": "income"
+      },
+      {
+        "n": "Part-time paycheck (expected)",
+        "d": "2026-01-23",
+        "amt": 620,
+        "rec": false,
+        "kind": "income"
+      }
+    ],
+    "fixed": [
+      {
+        "n": "Mortgage",
+        "due": "2026-01-01",
+        "budget": 1200,
+        "amt": 1200,
+        "st": "cleared",
+        "pd": "2026-01-02",
+        "pf": null,
+        "kind": "fixed"
+      },
+      {
+        "n": "StreamMax",
+        "due": "2026-01-05",
+        "budget": 16,
+        "amt": 16,
+        "st": "cleared",
+        "pd": "2026-01-05",
+        "pf": null,
+        "kind": "fixed"
+      },
+      {
+        "n": "Sample Electric",
+        "due": "2026-01-12",
+        "budget": 140,
+        "amt": 152,
+        "st": "cleared",
+        "pd": "2026-01-12",
+        "pf": null,
+        "kind": "fixed"
+      },
+      {
+        "n": "Example Internet",
+        "due": "2026-01-18",
+        "budget": 70,
+        "amt": 70,
+        "st": "unpaid",
+        "pd": null,
+        "pf": null,
+        "kind": "fixed"
+      },
+      {
+        "n": "Auto insurance",
+        "due": "2026-01-20",
+        "budget": 110,
+        "amt": 110,
+        "st": "unpaid",
+        "pd": null,
+        "pf": null,
+        "kind": "fixed"
+      },
+      {
+        "n": "FitApp",
+        "due": "2026-01-24",
+        "budget": 10,
+        "amt": 10,
+        "st": "unpaid",
+        "pd": null,
+        "pf": null,
+        "kind": "fixed"
+      },
+      {
+        "n": "Sample Water",
+        "due": null,
+        "budget": 40,
+        "amt": 40,
+        "st": "unpaid",
+        "pd": null,
+        "pf": null,
+        "kind": "fixed"
+      }
+    ],
+    "oneoffs": [
+      {
+        "n": "Sample Clinic",
+        "due": "2026-01-08",
+        "amt": 100,
+        "st": "paid",
+        "pd": "2026-01-08",
+        "pf": null,
+        "kind": "oneoff",
+        "bal": "Sample Clinic balance ~$200 after this payment"
+      },
+      {
+        "n": "Example Dental",
+        "due": "2026-01-25",
+        "amt": 180,
+        "st": "unpaid",
+        "pd": null,
+        "pf": null,
+        "kind": "oneoff"
+      },
+      {
+        "n": "Example HVAC repair",
+        "due": "2026-01-26",
+        "amt": 3900,
+        "st": "unpaid",
+        "pd": null,
+        "pf": null,
+        "kind": "oneoff"
+      }
+    ],
+    "buckets": [
+      {
+        "n": "Groceries",
+        "planned": 500,
+        "spent": 0
+      },
+      {
+        "n": "Fuel",
+        "planned": 250,
+        "spent": 0
+      },
+      {
+        "n": "Food (eating out)",
+        "planned": 150,
+        "spent": 0
+      },
+      {
+        "n": "Shopping",
+        "planned": 100,
+        "spent": 0
+      }
+    ],
+    "bd": {
+      "3": [
+        {
+          "n": "Groceries",
+          "a": 120
+        },
+        {
+          "n": "Fuel",
+          "a": 45
+        }
+      ],
+      "7": [
+        {
+          "n": "Food (eating out)",
+          "a": 35
+        }
+      ],
+      "10": [
+        {
+          "n": "Groceries",
+          "a": 110
+        },
+        {
+          "n": "Shopping",
+          "a": 40
+        }
+      ],
+      "13": [
+        {
+          "n": "Fuel",
+          "a": 50
+        },
+        {
+          "n": "Food (eating out)",
+          "a": 25
+        }
+      ]
+    },
+    "notes": []
+  }
+}

@@ -1,0 +1,486 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Weekly snapshot · Grok Budget Tracker</title>
+<!-- GrokBudgetTracker weekly snapshot (phone-first). Week grid + running math match monthly-calendar.canvas.tsx
+     (Sun–Sat from the 1st; paid bills on paid date, unpaid on due). Bucket line in the receipt / trajectory:
+     past weeks = actual spend that week; current+future = (bucket limits − spend to date, floored at 0) ÷ weeks left
+     including this week ("Buckets set aside (est.)"). Driven by JSON in #data (or window.WEEKLY_DATA). Example data only. -->
+<style>
+  :root {
+    --p: #8350f2; --pl: #ede8fc; --text: #0d0d0f; --muted: #71717a; --line: #ececef;
+    --amber: #d97706; --red: #dc2626; --green: #15803d; --green-bg: #16a34a;
+    --blue: #2563eb; --card: #fff; --bg: #f4f4f6;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.35 Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+  .phone { width: 390px; max-width: 100%; margin: 0 auto; padding: 14px 14px 28px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 20px;
+    box-shadow: 0 2px 6px #0000000a, 0 12px 28px #00000010; padding: 16px 16px 18px; margin-bottom: 12px; }
+  .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+  .brand h1 { font-size: 17px; margin: 0; letter-spacing: -0.01em; }
+  .brand small { display: block; color: var(--muted); font-size: 12.5px; margin-top: 1px; }
+  .blob { flex: none; }
+  .nav { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 4px 0 14px; }
+  .nav button { border: 1px solid var(--line); background: #fff; border-radius: 999px; padding: 8px 12px;
+    font-size: 13px; font-weight: 600; cursor: pointer; color: var(--text); }
+  .nav button:disabled { opacity: .35; cursor: default; }
+  .nav .mid { text-align: center; flex: 1; min-width: 0; }
+  .nav .mid b { display: block; font-size: 18px; letter-spacing: -0.02em; }
+  .nav .mid span { color: var(--muted); font-size: 13px; }
+  .today-pill { display: inline-flex; align-items: center; gap: 4px; margin-top: 6px;
+    background: #eff6ff; color: var(--blue); border: 1px solid #bfdbfe; border-radius: 999px;
+    padding: 2px 9px; font-size: 12px; font-weight: 700; }
+
+  /* Receipt / arithmetic formula */
+  .formula { background: #f8f8fa; border: 1px solid var(--line); border-radius: 16px; padding: 12px 14px 10px;
+    font-variant-numeric: tabular-nums; }
+  .formula.neg { background: #fff5f5; border-color: #f5c2c2; }
+  .formula.pos { background: #f3faf5; border-color: #bbf7d0; }
+  .fline { display: grid; grid-template-columns: 18px 1fr auto; gap: 6px 8px; align-items: baseline;
+    padding: 5px 0; font-size: 14.5px; }
+  .fline .op { color: var(--muted); font-weight: 700; text-align: center; }
+  .fline .lab { color: #3f3f46; min-width: 0; }
+  .fline .lab small { display: block; color: var(--muted); font-size: 11.5px; font-weight: 500; margin-top: 1px; }
+  .fline .amt { font-weight: 700; text-align: right; white-space: nowrap; font-size: 15.5px; letter-spacing: -0.02em; }
+  .fline .amt.plus { color: var(--green); }
+  .fline .amt.minus { color: var(--red); }
+  .fline .amt.plain { color: var(--text); }
+  .fdiv { border: 0; border-top: 2px solid #0d0d0f; margin: 6px 0 4px; }
+  .fline.total { padding-top: 8px; padding-bottom: 4px; }
+  .fline.total .lab { font-weight: 800; font-size: 15px; color: var(--text); }
+  .fline.total .amt { font-size: 22px; font-weight: 800; letter-spacing: -0.03em; }
+  .fline.total .amt.ok { color: var(--green); }
+  .fline.total .amt.bad { color: var(--red); }
+  .fline.total .op { font-size: 18px; color: var(--text); font-weight: 800; }
+  .alone { margin-top: 8px; font-size: 13px; color: var(--muted); text-align: right; }
+  .alone b { color: var(--text); }
+
+  .sec-h { font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: #8a8a93;
+    font-weight: 700; margin: 2px 0 10px; }
+  .day { border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; margin-bottom: 8px; background: #fff; }
+  .day.today { border: 2px solid var(--blue); background: #eff6ff; }
+  .day.empty { opacity: .72; }
+  .day .dh { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 4px; }
+  .day .dh b { font-size: 14.5px; }
+  .it { border-radius: 8px; padding: 5px 8px; margin: 4px 0; line-height: 1.3; font-size: 13.5px; word-break: break-word; }
+  .it.in.done { background: var(--green-bg); color: #fff; font-weight: 600; }
+  .it.in.open { border: 1.5px dashed var(--green); color: var(--green); font-weight: 600; }
+  .it.ou.done { background: #fff5f5; border: 1px solid var(--red); color: #b91c1c; font-weight: 600; }
+  .it.ou.open { border: 1.5px dashed var(--red); color: #b91c1c; font-weight: 600; opacity: .9; }
+  .ck { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px;
+    border-radius: 50%; background: var(--red); color: #fff; font-size: 9px; font-weight: 800;
+    margin-right: 4px; vertical-align: -1px; }
+  .bk { color: #b91c1c; font-size: 12.5px; margin: 2px 0 2px 6px; }
+  .empty-msg { color: var(--muted); font-size: 13px; padding: 2px 0; }
+  .callout { border-radius: 14px; padding: 12px 14px; border: 1px solid #f5c2c2; background: #fff5f5; margin-bottom: 8px; }
+  .callout.ok { border-color: #bbf7d0; background: #f0fdf4; }
+  .callout b { display: block; margin-bottom: 4px; font-size: 14px; }
+  .callout .row { display: flex; justify-content: space-between; gap: 10px; font-size: 13.5px; padding: 3px 0; }
+  .callout .row span { color: #b91c1c; font-weight: 700; }
+  .callout.ok .row span { color: var(--green); }
+  .traj { margin-top: 2px; }
+  .traj svg { width: 100%; height: auto; display: block; }
+  .tight { margin-top: 8px; font-size: 13px; color: #b91c1c; font-weight: 600; background: #fee2e2;
+    border-radius: 10px; padding: 8px 10px; }
+  .barw { position: relative; margin-top: 6px; }
+  .bar { position: relative; height: 10px; background: #f1eefb; border-radius: 99px; overflow: hidden; }
+  .bar u { position: absolute; inset: 0 auto 0 0; background: var(--p); border-radius: 99px; }
+  .bar.near u { background: var(--amber); }
+  .bar u.in { background: var(--p); border-radius: 99px 0 0 99px; }
+  .bar u.ov { position: absolute; top: 0; bottom: 0; border-radius: 0 99px 99px 0;
+    background: repeating-linear-gradient(-45deg, #dc2626 0 6px, #f87171 6px 11px); }
+  .lim { position: absolute; top: -4px; bottom: -4px; width: 2.5px; margin-left: -1.25px; background: #0d0d0f; border-radius: 2px; }
+  .barw.over .bar { background: #fde8e8; }
+  .brow { padding: 10px 0; border-top: 1px solid #f3f3f5; }
+  .brow:first-of-type { border-top: none; padding-top: 0; }
+  .brt { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+  .brt b { font-size: 14.5px; }
+  .brt span { color: var(--muted); font-size: 13px; }
+  .brt .amt { color: var(--text); font-weight: 700; }
+  .left { font-size: 12.5px; margin-top: 4px; color: var(--muted); }
+  .left.near { color: var(--amber); } .left.over { color: var(--red); font-weight: 700; }
+  .legend { color: var(--muted); font-size: 12px; margin-top: 10px; line-height: 1.4; }
+  .foot { text-align: center; color: var(--muted); font-size: 11.5px; margin-top: 6px; }
+  @media (min-width: 420px) { body { padding: 18px 0; } }
+</style>
+</head>
+<body>
+<script type="application/json" id="data">
+{
+  "as_of": "Jan 14, 2026",
+  "title": "Weekly snapshot",
+  "subtitle": "Sample data · bucket set-aside ÷ weeks left",
+  "month": {
+    "label": "Jan 2026",
+    "year": 2026,
+    "month": 1,
+    "today": 14,
+    "past": false,
+    "income": [
+      {"n": "Client A retainer", "d": "2026-01-02", "amt": 3000, "rec": true, "kind": "income"},
+      {"n": "Part-time paycheck", "d": "2026-01-09", "amt": 620, "rec": true, "kind": "income"},
+      {"n": "Client B retainer (expected)", "d": "2026-01-15", "amt": 1500, "rec": false, "kind": "income"},
+      {"n": "Part-time paycheck (expected)", "d": "2026-01-23", "amt": 620, "rec": false, "kind": "income"}
+    ],
+    "fixed": [
+      {"n": "Mortgage", "due": "2026-01-01", "budget": 1200, "amt": 1200, "st": "cleared", "pd": "2026-01-02", "pf": null, "kind": "fixed"},
+      {"n": "StreamMax", "due": "2026-01-05", "budget": 16, "amt": 16, "st": "cleared", "pd": "2026-01-05", "pf": null, "kind": "fixed"},
+      {"n": "Sample Electric", "due": "2026-01-12", "budget": 140, "amt": 152, "st": "cleared", "pd": "2026-01-12", "pf": null, "kind": "fixed"},
+      {"n": "Example Internet", "due": "2026-01-18", "budget": 70, "amt": 70, "st": "unpaid", "pd": null, "pf": null, "kind": "fixed"},
+      {"n": "Auto insurance", "due": "2026-01-20", "budget": 110, "amt": 110, "st": "unpaid", "pd": null, "pf": null, "kind": "fixed"},
+      {"n": "FitApp", "due": "2026-01-24", "budget": 10, "amt": 10, "st": "unpaid", "pd": null, "pf": null, "kind": "fixed"},
+      {"n": "Sample Water", "due": null, "budget": 40, "amt": 40, "st": "unpaid", "pd": null, "pf": null, "kind": "fixed"}
+    ],
+    "oneoffs": [
+      {"n": "Sample Clinic", "due": "2026-01-08", "amt": 100, "st": "paid", "pd": "2026-01-08", "pf": null, "kind": "oneoff", "bal": "Sample Clinic balance ~$200 after this payment"},
+      {"n": "Example Dental", "due": "2026-01-25", "amt": 180, "st": "unpaid", "pd": null, "pf": null, "kind": "oneoff"},
+      {"n": "Example HVAC repair", "due": "2026-01-26", "amt": 3900, "st": "unpaid", "pd": null, "pf": null, "kind": "oneoff"}
+    ],
+    "buckets": [
+      {"n": "Groceries", "planned": 500, "spent": 0},
+      {"n": "Fuel", "planned": 250, "spent": 0},
+      {"n": "Food (eating out)", "planned": 150, "spent": 0},
+      {"n": "Shopping", "planned": 100, "spent": 0}
+    ],
+    "bd": {
+      "3": [{"n": "Groceries", "a": 120}, {"n": "Fuel", "a": 45}],
+      "7": [{"n": "Food (eating out)", "a": 35}],
+      "10": [{"n": "Groceries", "a": 110}, {"n": "Shopping", "a": 40}],
+      "13": [{"n": "Fuel", "a": 50}, {"n": "Food (eating out)", "a": 25}]
+    },
+    "notes": []
+  }
+}
+</script>
+<div id="root"></div>
+<script>
+const D = window.WEEKLY_DATA || JSON.parse(document.getElementById("data").textContent);
+const M = D.month;
+const MON = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+const DOW = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
+const dollars = (n) => Math.round(n);
+const fmt = (n) => "$" + Math.abs(dollars(n)).toLocaleString("en-US");
+const signed = (n) => (n < 0 ? "−" : "+") + fmt(n);
+const isPaid = (b) => b.st !== "unpaid";
+const blob = (s = 36) => `<svg class="blob" width="${s}" height="${s}" viewBox="0 0 100 100"><path d="M50 6 C74 4 94 18 95 46 C96 74 80 95 52 95 C24 96 5 80 5 52 C4 22 24 8 50 6 Z" fill="#8350f2"/><ellipse cx="38" cy="28" rx="20" ry="10" fill="#fff" opacity=".12" transform="rotate(-20 38 28)"/><ellipse cx="46" cy="38" rx="5.2" ry="8.5" fill="#fff"/><ellipse cx="64" cy="38" rx="5.2" ry="8.5" fill="#fff"/></svg>`;
+
+function placeDay(m, iso) {
+  if (!iso) return null;
+  const [y, mo, d] = iso.split("-").map(Number);
+  return y === m.year && mo === m.month ? d : null;
+}
+function spentOf(m, b) {
+  if (!m.bd) return b.spent;
+  let t = 0;
+  Object.values(m.bd).forEach((list) => list.forEach((x) => { if (x.n === b.n) t += x.a; }));
+  return Math.round(t * 100) / 100;
+}
+function dayBucketTotal(m, d) {
+  return ((m.bd || {})[String(d)] || []).reduce((t, x) => t + x.a, 0);
+}
+function buildDays(m) {
+  const days = {};
+  const undated = [];
+  const add = (day, it) => { if (day === null) undated.push(it); else (days[day] = days[day] || []).push(it); };
+  m.income.forEach((x) => add(placeDay(m, x.d), { l: x.n, a: x.amt, s: "+", d: !!x.rec, k: "income" }));
+  m.fixed.forEach((b) => add(placeDay(m, isPaid(b) && b.pd ? b.pd : b.due),
+    { l: b.n, a: b.amt, s: "-", d: isPaid(b), k: "fixed", note: b.bal || null }));
+  m.oneoffs.forEach((b) => add(placeDay(m, isPaid(b) && b.pd ? b.pd : b.due),
+    { l: b.n, a: b.amt, s: "-", d: isPaid(b), k: "oneoff", note: b.bal || null }));
+  return { days, undated };
+}
+
+// Bucket set-aside math (shared with monthly-calendar.canvas.tsx):
+// remaining is computed in cents, then rounded to whole dollars for display.
+// Past weeks: actual bd spend that week, rounded to dollars. Current+future: remaining ÷ weeksLeft
+// in whole dollars (remainder to the last remaining week) so the receipt adds up on screen.
+function bucketRemaining(m) {
+  const today = m.today;
+  const byName = {};
+  m.buckets.forEach((b) => { byName[b.n] = { planned: b.planned, spent: 0 }; });
+  Object.entries(m.bd || {}).forEach(([d, list]) => {
+    const day = Number(d);
+    if (today == null || day <= today) list.forEach((x) => { if (byName[x.n]) byName[x.n].spent += x.a; });
+  });
+  // If no bd / past month with spent on the bucket row, fall back so remaining still makes sense.
+  if (!m.bd && today == null) m.buckets.forEach((b) => { byName[b.n].spent = b.spent; });
+  let rem = 0;
+  Object.values(byName).forEach((b) => { rem += Math.max(0, b.planned - b.spent); });
+  return Math.round(rem * 100) / 100;
+}
+function splitAlloc(remaining, n) {
+  // Whole dollars; last week gets the remainder so displayed parts sum to Math.round(remaining).
+  if (n <= 0) return [];
+  const total = Math.round(remaining);
+  const base = Math.floor(total / n);
+  const out = Array(n).fill(base);
+  out[n - 1] = total - base * (n - 1);
+  return out;
+}
+
+// Receipt: carried + income − fixed − one-off − buckets_line = end balance. Trajectory uses the same.
+function weekModel(m) {
+  const { days } = buildDays(m);
+  const first = new Date(m.year, m.month - 1, 1).getDay();
+  const dim = new Date(m.year, m.month, 0).getDate();
+  const weeks = [];
+  for (let start = 1 - first; start <= dim; start += 7) weeks.push([0,1,2,3,4,5,6].map((i) => start + i));
+  let cur = 0;
+  if (m.today != null) {
+    for (let i = 0; i < weeks.length; i++) {
+      if (weeks[i].some((d) => d === m.today)) { cur = i; break; }
+    }
+  }
+  const useAlloc = !m.past && m.today != null;
+  const rem = useAlloc ? bucketRemaining(m) : 0;
+  const weeksLeft = useAlloc ? weeks.length - cur : 0;
+  const allocs = useAlloc ? splitAlloc(rem, weeksLeft) : [];
+
+  let acc = 0;
+  const stats = weeks.map((wdays, wi) => {
+    let income = 0, fixed = 0, oneoff = 0, actualBk = 0;
+    wdays.forEach((d) => {
+      if (d < 1 || d > dim) return;
+      (days[d] || []).forEach((x) => {
+        if (x.k === "income") income += x.a;
+        else if (x.k === "fixed") fixed += x.a;
+        else if (x.k === "oneoff") oneoff += x.a;
+      });
+      actualBk += dayBucketTotal(m, d);
+    });
+    let buckets, bucketMode;
+    if (useAlloc && wi >= cur) {
+      buckets = allocs[wi - cur];
+      bucketMode = "est";
+    } else {
+      buckets = dollars(actualBk);
+      bucketMode = "spent";
+    }
+    // Displayed receipt lines are whole dollars and must add up.
+    income = dollars(income);
+    fixed = dollars(fixed);
+    oneoff = dollars(oneoff);
+    const carried = acc;
+    const alone = income - fixed - oneoff - buckets;
+    acc = carried + alone;
+    const firstIn = Math.max(wdays[0], 1), lastIn = Math.min(wdays[6], dim);
+    return {
+      days: wdays, income, fixed, oneoff, buckets, bucketMode, actualBk,
+      bucketRemaining: dollars(rem), weeksLeft, alone,
+      carried, bal: acc, firstIn, lastIn
+    };
+  });
+  const levels = [];
+  let prevStep = 0, prevBal = 0;
+  stats.forEach((s) => {
+    let st = 0;
+    if (s.bal < 0) {
+      if (prevStep === 0) st = 1;
+      else if (s.bal < prevBal) st = Math.min(4, prevStep + 1);
+      else st = prevStep;
+    }
+    levels.push(st); prevStep = st; prevBal = s.bal;
+  });
+  stats.forEach((s, i) => { s.level = levels[i]; });
+  return { days, weeks: stats, dim, mon: MON[m.month - 1], cur, bucketRemaining: rem, weeksLeft };
+}
+
+const MODEL = weekModel(M);
+let weekIdx = (typeof D.week === "number" ? D.week : MODEL.cur);
+const q = new URLSearchParams(location.search);
+if (q.has("week")) weekIdx = Math.max(0, Math.min(MODEL.weeks.length - 1, Number(q.get("week")) - 1 || 0));
+
+const LIMIT_AT = 80;
+const barSt = (b) => b.spent > b.planned ? "over" : b.spent >= 0.9 * b.planned ? "near" : "ok";
+const leftTxt = (b) => b.spent > b.planned
+  ? `${fmt(+(b.spent - b.planned).toFixed(2))} over`
+  : `${fmt(+(b.planned - b.spent).toFixed(2))} left`;
+function bar(b) {
+  const s = barSt(b), r = b.planned ? b.spent / b.planned : 0;
+  if (s !== "over") return `<div class="barw"><div class="bar ${s}"><u style="width:${Math.min(100, 100 * r)}%"></u></div>${s === "near" ? `<i class="lim" style="left:100%"></i>` : ""}</div>`;
+  const end = Math.min(100, Math.max(LIMIT_AT + 8, LIMIT_AT * r));
+  return `<div class="barw over"><div class="bar"><u class="in" style="width:${LIMIT_AT}%"></u><u class="ov" style="left:${LIMIT_AT}%;width:${end - LIMIT_AT}%"></u></div><i class="lim" style="left:${LIMIT_AT}%"></i></div>`;
+}
+
+function upcomingBeforePaycheck(m, today) {
+  if (today == null) return null;
+  const incomes = m.income
+    .map((x) => ({ ...x, day: placeDay(m, x.d) }))
+    .filter((x) => x.day != null && x.day > today)
+    .sort((a, b) => a.day - b.day);
+  if (!incomes.length) return null;
+  const unpaid = [...m.fixed, ...m.oneoffs]
+    .filter((b) => !isPaid(b))
+    .map((b) => ({ ...b, day: placeDay(m, b.due) }))
+    .filter((b) => b.day != null && b.day > today);
+  let nextInc = incomes[0];
+  let bills = unpaid.filter((b) => b.day <= nextInc.day).sort((a, b) => a.day - b.day);
+  if (!bills.length) {
+    for (const inc of incomes) {
+      const b2 = unpaid.filter((b) => b.day <= inc.day).sort((a, b) => a.day - b.day);
+      if (b2.length) { nextInc = inc; bills = b2; break; }
+    }
+  }
+  return { nextInc, bills, total: bills.reduce((t, b) => t + b.amt, 0) };
+}
+
+function trajSvg(weeks, cur) {
+  const W = 340, H = 160, padL = 42, padR = 12, padT = 16, padB = 28;
+  const vals = weeks.map((w) => w.bal);
+  const minV = Math.min(0, ...vals), maxV = Math.max(0, ...vals);
+  const span = Math.max(1, maxV - minV);
+  const x = (i) => padL + (i / Math.max(1, weeks.length - 1)) * (W - padL - padR);
+  const y = (v) => padT + (1 - (v - minV) / span) * (H - padT - padB);
+  const y0 = y(0);
+  const pts = weeks.map((w, i) => [x(i), y(w.bal)]);
+  const past = pts.slice(0, cur + 1);
+  const fut = pts.slice(cur);
+  const path = (arr) => arr.map((p, i) => (i ? "L" : "M") + p[0].toFixed(1) + " " + p[1].toFixed(1)).join(" ");
+  const ticks = [];
+  const step = span > 4000 ? 2000 : span > 2000 ? 1000 : span > 800 ? 500 : 250;
+  for (let v = Math.ceil(minV / step) * step; v <= maxV + 0.01; v += step) {
+    ticks.push(`<line x1="${padL}" x2="${W - padR}" y1="${y(v)}" y2="${y(v)}" stroke="#f0f0f3" stroke-width="1"/>
+      <text x="${padL - 6}" y="${y(v) + 3}" text-anchor="end" font-size="10" fill="#8a8a93">${v === 0 ? "$0" : (v < 0 ? "−" : "") + "$" + Math.abs(v).toLocaleString("en-US")}</text>`);
+  }
+  const dots = weeks.map((w, i) => {
+    const neg = w.bal < 0;
+    const isCur = i === cur;
+    const r = isCur ? 6 : 4;
+    const fill = neg ? "#dc2626" : (isCur ? "#8350f2" : "#16a34a");
+    return `<circle cx="${pts[i][0]}" cy="${pts[i][1]}" r="${r}" fill="${fill}" stroke="#fff" stroke-width="2"/>
+      <text x="${pts[i][0]}" y="${H - 8}" text-anchor="middle" font-size="11" font-weight="${isCur ? 700 : 500}" fill="${isCur ? "#0d0d0f" : "#8a8a93"}">W${i + 1}</text>`;
+  }).join("");
+  const negWeeks = weeks.map((w, i) => w.bal < 0 ? i + 1 : null).filter(Boolean);
+  return { svg: `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Running balance by week including buckets">
+    <line x1="${padL}" x2="${W - padR}" y1="${y0}" y2="${y0}" stroke="#cbd5e1" stroke-width="1.5" stroke-dasharray="4 3"/>
+    ${ticks.join("")}
+    <path d="${path(past)}" fill="none" stroke="#8350f2" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+    ${fut.length > 1 ? `<path d="${path(fut)}" fill="none" stroke="#8350f2" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 5" opacity=".7"/>` : ""}
+    ${dots}
+  </svg>`, negWeeks };
+}
+
+function formulaHtml(w, mon) {
+  const endNeg = w.bal < 0;
+  const box = endNeg ? "neg" : "pos";
+  const amt = (n, cls) => `<span class="amt ${cls}">${n < 0 ? "−" : (cls === "plus" ? "+" : "")}${fmt(n)}</span>`;
+  const bkLab = w.bucketMode === "est"
+    ? `Buckets set aside (est.)<small>${fmt(w.bucketRemaining)} left in buckets ÷ ${w.weeksLeft} week${w.weeksLeft === 1 ? "" : "s"} left</small>`
+    : `Buckets spent<small>Actual spend that week</small>`;
+  return `<div class="formula ${box}">
+    <div class="fline"><span class="op"></span><span class="lab">Carried in<small>Running balance at start of week</small></span>${amt(w.carried, "plain")}</div>
+    <div class="fline"><span class="op">+</span><span class="lab">This week's income</span>${amt(w.income, "plus")}</div>
+    <div class="fline"><span class="op">−</span><span class="lab">Fixed bills</span><span class="amt minus">−${fmt(w.fixed)}</span></div>
+    <div class="fline"><span class="op">−</span><span class="lab">One-off bills</span><span class="amt minus">−${fmt(w.oneoff)}</span></div>
+    <div class="fline"><span class="op">−</span><span class="lab">${bkLab}</span><span class="amt minus">−${fmt(w.buckets)}</span></div>
+    <hr class="fdiv">
+    <div class="fline total"><span class="op">=</span><span class="lab">Balance at end of week</span><span class="amt ${endNeg ? "bad" : "ok"}">${signed(w.bal)}</span></div>
+    <div class="alone">This week alone: <b>${signed(w.alone)}</b></div>
+  </div>`;
+}
+
+function render(idx) {
+  const w = MODEL.weeks[idx];
+  const mon = MODEL.mon;
+  const range = `${mon} ${w.firstIn}–${w.lastIn}`;
+  const isCur = idx === MODEL.cur && M.today != null;
+
+  const dayRows = w.days.filter((d) => d >= 1 && d <= MODEL.dim).map((d) => {
+    const items = MODEL.days[d] || [];
+    const bds = (M.bd || {})[String(d)] || [];
+    const isToday = d === M.today;
+    const dow = DOW[new Date(M.year, M.month - 1, d).getDay()];
+    const empty = items.length === 0 && bds.length === 0;
+    const its = items.map((x) => {
+      const cls = "it " + (x.s === "+" ? "in" : "ou") + (x.d ? " done" : " open");
+      const mark = x.d ? (x.s === "-" ? `<span class="ck">✓</span>` : "✓ ") : "";
+      const note = x.note ? `<div style="font-size:11px;opacity:.85;font-weight:500">${x.note}</div>` : "";
+      return `<div class="${cls}">${mark}${x.s === "+" ? "+" : "−"}${fmt(x.a)} ${x.l}${note}</div>`;
+    }).join("");
+    const bk = bds.map((b) => `<div class="bk">${b.n} −${fmt(b.a)}</div>`).join("");
+    return `<div class="day${isToday ? " today" : ""}${empty ? " empty" : ""}">
+      <div class="dh"><b>${dow} · ${mon} ${d}${isToday ? " · Today" : ""}</b></div>
+      ${its || (empty ? `<div class="empty-msg">Quiet day · no bills or income</div>` : "")}
+      ${bk}
+    </div>`;
+  }).join("");
+
+  const up = upcomingBeforePaycheck(M, M.today);
+  let upHtml = "";
+  if (up && isCur) {
+    const has = up.bills.length > 0;
+    upHtml = `<div class="card"><div class="sec-h">Coming up before next paycheck</div>
+      <div class="callout ${has ? "" : "ok"}">
+        <b>${has ? "Before " + up.nextInc.n + " on " + mon + " " + up.nextInc.day : "Clear until " + up.nextInc.n + " on " + mon + " " + up.nextInc.day}</b>
+        ${has ? up.bills.map((b) => `<div class="row"><div>${b.n} · ${mon} ${b.day}</div><span>−${fmt(b.amt)}</span></div>`).join("") + `<div class="row"><div><b>Total still due</b></div><span>−${fmt(up.total)}</span></div>` : `<div class="row"><div>No unpaid bills between now and payday</div><span>+${fmt(up.nextInc.amt)}</span></div>`}
+      </div>
+      <div class="legend">Payday shown: ${up.nextInc.n}, ${fmt(up.nextInc.amt)} expected ${mon} ${up.nextInc.day}.</div>
+    </div>`;
+  }
+
+  const { svg, negWeeks } = trajSvg(MODEL.weeks, MODEL.cur);
+  const tight = negWeeks.length
+    ? `<div class="tight">Tight week${negWeeks.length > 1 ? "s" : ""}: Week ${negWeeks.join(", Week ")} end${negWeeks.length === 1 ? "s" : ""} negative (income − fixed − one-offs − bucket set-aside).</div>`
+    : `<div class="legend" style="margin-top:8px">End-of-week balance stays ≥ $0 every week in this sample month.</div>`;
+
+  const buckets = M.buckets.map((b0) => ({ ...b0, spent: spentOf(M, b0) }));
+  const brow = buckets.map((b) => `<div class="brow"><div class="brt"><b>${b.n}</b><span><span class="amt">${fmt(b.spent)}</span> of ${fmt(b.planned)}</span></div>${bar(b)}<div class="left ${barSt(b)}">${leftTxt(b)}</div></div>`).join("");
+
+  document.getElementById("root").innerHTML = `
+  <div class="phone">
+    <div class="card">
+      <div class="brand">${blob()}<div><h1>${D.title || "Weekly snapshot"}</h1><small>${D.subtitle || M.label} · as of ${D.as_of}</small></div></div>
+      <div class="nav">
+        <button id="prev" ${idx <= 0 ? "disabled" : ""} aria-label="Previous week">← Prev</button>
+        <div class="mid">
+          <b>Week ${idx + 1}</b>
+          <span>${range}</span>
+          ${isCur ? `<div class="today-pill">Today · ${mon} ${M.today}</div>` : ""}
+        </div>
+        <button id="next" ${idx >= MODEL.weeks.length - 1 ? "disabled" : ""} aria-label="Next week">Next →</button>
+      </div>
+      ${formulaHtml(w, mon)}
+      <div class="legend">Buckets: past weeks = actual spend; this week and later = remaining set-aside ÷ weeks left. Solid / ✓ = paid or received. Dashed = still due or expected.</div>
+    </div>
+
+    <div class="card">
+      <div class="sec-h">This week, day by day</div>
+      ${dayRows}
+    </div>
+
+    ${upHtml}
+
+    <div class="card">
+      <div class="sec-h">Month trajectory · end-of-week balance</div>
+      <div class="traj">${svg}</div>
+      ${tight}
+      <div class="legend">Same formula as the receipt (bucket set-aside for this week and later; actual spend for past weeks). Solid = through the current week; dashed = projected. Red dots = weeks that end negative.</div>
+    </div>
+
+    <div class="card">
+      <div class="sec-h">${mon} buckets</div>
+      ${brow}
+      <div class="legend">Purple bar style matches the bucket chart. Limit marker at 80% when over; red stripes = overflow.</div>
+    </div>
+
+    <div class="foot">Grok Budget Tracker · example data · your data stays in your Supabase</div>
+  </div>`;
+
+  document.getElementById("prev").onclick = () => { if (weekIdx > 0) { weekIdx--; render(weekIdx); } };
+  document.getElementById("next").onclick = () => { if (weekIdx < MODEL.weeks.length - 1) { weekIdx++; render(weekIdx); } };
+  window.WEEKLY_READY = true;
+  window.WEEKLY_WEEK = idx + 1;
+  window.WEEKLY_STATS = MODEL.weeks.map((s) => ({
+    week: 0, carried: s.carried, income: s.income, fixed: s.fixed, oneoff: s.oneoff,
+    buckets: s.buckets, bucketMode: s.bucketMode, alone: s.alone, bal: s.bal,
+    range: s.firstIn + "-" + s.lastIn, bucketRemaining: s.bucketRemaining, weeksLeft: s.weeksLeft
+  }));
+  window.WEEKLY_STATS.forEach((s, i) => { s.week = i + 1; });
+}
+
+render(weekIdx);
+</script>
+</body></html>

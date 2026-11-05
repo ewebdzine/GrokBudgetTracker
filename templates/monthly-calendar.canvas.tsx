@@ -1,7 +1,8 @@
 import { Page, Section, Text, Table, Bars, useState } from "grok/canvas";
 
 // GrokBudgetTracker Monthly Budget, calendar view. Grok replaces MONTHS / AS_OF / DEFAULT_KEY from Supabase
-// (see templates/MONTHLY_CALENDAR.md). This copy holds FAKE sample data only. Keep the component code unchanged.
+// (see templates/MONTHLY_CALENDAR.md). Week column Out/Running include bucket set-aside (same math as weekly-snapshot.html).
+// This copy holds FAKE sample data only. Keep the component code unchanged.
 
 type Inc = { n: string; d: string | null; amt: number; rec: boolean; kind: string };
 // st: "unpaid" | "paid" | "cleared". pd = paid date. pf = optional paid-from label (e.g. "Rewards card"). bal = optional remaining-balance note.
@@ -61,8 +62,9 @@ const MONTHS: Record<string, Month> = {
       { n: "Sample Water", due: null, budget: 40, amt: 40, st: "unpaid", pd: null, pf: null },
     ],
     oneoffs: [
-      { n: "Example Dental", due: "2026-01-25", amt: 180, st: "unpaid", pd: null, pf: null },
       { n: "Sample Clinic", due: "2026-01-08", amt: 100, st: "paid", pd: "2026-01-08", pf: null, bal: "Sample Clinic balance ~$200 after this payment" },
+      { n: "Example Dental", due: "2026-01-25", amt: 180, st: "unpaid", pd: null, pf: null },
+      { n: "Example HVAC repair", due: "2026-01-26", amt: 3900, st: "unpaid", pd: null, pf: null },
     ],
     buckets: [
       { n: "Groceries", planned: 500, spent: 0 },
@@ -80,6 +82,10 @@ MONTHS["2026-01"].bd = { "3": [{ n: "Groceries", a: 120 }, { n: "Fuel", a: 45 }]
 
 const fmt = (n: number) => "$" + Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const signed = (n: number) => (n < 0 ? "−" : "+") + fmt(n);
+// Week column (and shared snapshot math) show whole dollars so the In − Out = Net / Running lines add up on screen.
+const dollars = (n: number) => Math.round(n);
+const fmtD = (n: number) => "$" + Math.abs(dollars(n)).toLocaleString("en-US");
+const signedD = (n: number) => (n < 0 ? "−" : "+") + fmtD(n);
 const MON = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
 const dayLabel = (iso: string | null) => { if (!iso) return "—"; const [, m, d] = iso.split("-"); return MON[Number(m) - 1] + " " + Number(d); };
 const isPaid = (b: Bill) => b.st !== "unpaid";
@@ -99,6 +105,54 @@ function spentOf(m: Month, b: Bucket): number {
   let t = 0;
   Object.values(m.bd).forEach((list) => list.forEach((x) => { if (x.n === b.n) t += x.a; }));
   return Math.round(t * 100) / 100;
+}
+
+function dayBucketTotal(m: Month, d: number): number {
+  return ((m.bd || {})[String(d)] || []).reduce((t, x) => t + x.a, 0);
+}
+
+// Same bucket set-aside math as templates/weekly-snapshot.html.
+// remaining is computed precisely, then rounded to whole dollars and split across current+future weeks
+// (remainder to the last week) so the Week column adds up on screen. Past weeks use actual spend, rounded.
+function bucketRemaining(m: Month): number {
+  const today = m.today;
+  const byName: Record<string, { planned: number; spent: number }> = {};
+  m.buckets.forEach((b) => { byName[b.n] = { planned: b.planned, spent: 0 }; });
+  Object.entries(m.bd || {}).forEach(([d, list]) => {
+    const day = Number(d);
+    if (today == null || day <= today) list.forEach((x) => { if (byName[x.n]) byName[x.n].spent += x.a; });
+  });
+  if (!m.bd && today == null) m.buckets.forEach((b) => { byName[b.n].spent = b.spent; });
+  let rem = 0;
+  Object.values(byName).forEach((b) => { rem += Math.max(0, b.planned - b.spent); });
+  return Math.round(rem * 100) / 100;
+}
+function splitAlloc(remaining: number, n: number): number[] {
+  // Whole dollars; last week gets the remainder so displayed parts sum to Math.round(remaining).
+  if (n <= 0) return [];
+  const total = Math.round(remaining);
+  const base = Math.floor(total / n);
+  const out = Array(n).fill(base) as number[];
+  out[n - 1] = total - base * (n - 1);
+  return out;
+}
+function weekBucketLines(m: Month, weeks: number[][], dim: number): { amount: number; mode: "spent" | "est"; remaining: number; weeksLeft: number }[] {
+  let cur = 0;
+  if (m.today != null) {
+    for (let i = 0; i < weeks.length; i++) {
+      if (weeks[i].some((d) => d === m.today)) { cur = i; break; }
+    }
+  }
+  const useAlloc = !m.past && m.today != null;
+  const rem = useAlloc ? bucketRemaining(m) : 0;
+  const weeksLeft = useAlloc ? weeks.length - cur : 0;
+  const allocs = useAlloc ? splitAlloc(rem, weeksLeft) : [];
+  return weeks.map((wdays, wi) => {
+    let actual = 0;
+    wdays.forEach((d) => { if (d >= 1 && d <= dim) actual += dayBucketTotal(m, d); });
+    if (useAlloc && wi >= cur) return { amount: allocs[wi - cur], mode: "est" as const, remaining: rem, weeksLeft };
+    return { amount: dollars(actual), mode: "spent" as const, remaining: rem, weeksLeft };
+  });
 }
 
 function compute(m: Month) {
@@ -165,9 +219,18 @@ function Calendar({ m }: { m: Month }) {
   const dim = new Date(m.year, m.month, 0).getDate();
   const weeks: number[][] = [];
   for (let start = 1 - first; start <= dim; start += 7) weeks.push([0,1,2,3,4,5,6].map((i) => start + i));
+  const bkLines = weekBucketLines(m, weeks, dim);
   const runs: number[] = [];
+  const weekStats = weeks.map((days, wi) => {
+    let inn = 0, billOut = 0;
+    days.forEach((d) => (DAYS[d] || []).forEach((x) => (x.s === "+" ? (inn += x.a) : (billOut += x.a))));
+    const bk = bkLines[wi];
+    inn = dollars(inn);
+    const out = dollars(billOut) + bk.amount;
+    return { inn, billOut: dollars(billOut), out, bk };
+  });
   let acc = 0;
-  weeks.forEach((days) => { days.forEach((d) => (DAYS[d] || []).forEach((x) => (acc += x.s === "+" ? x.a : -x.a))); runs.push(acc); });
+  weekStats.forEach((s) => { acc = acc + s.inn - s.out; runs.push(acc); });
   // Step palette: first negative week = step 1; each worse week moves up one step (cap); no worse keeps the step.
   const levels: number[] = [];
   let prevStep = 0, prevBal = 0;
@@ -177,17 +240,20 @@ function Calendar({ m }: { m: Month }) {
     levels.push(st); prevStep = st; prevBal = r;
   });
   const undatedTotal = c.undated.reduce((t, x) => t + (x.s === "+" ? x.a : -x.a), 0);
+  const remLabel = (!m.past && m.today != null)
+    ? ` Week Out includes bucket set-aside: ${fmtD(bucketRemaining(m))} left ÷ ${weeks.length - weekStats.findIndex((_, i) => weeks[i].some((d) => d === m.today))} weeks left (current + future); past weeks use actual spend.`
+    : " Week Out includes actual bucket spend for each week.";
   return (
     <div className="cal">
       <style>{CSS}</style>
-      <div className="legend">Solid / ✓ = paid, cleared or received. Dashed = unpaid or expected.{m.today ? ` Blue box = today (${mon} ${m.today}).` : ""} Running balance is net from {mon} 1, starting at $0.</div>
+      <div className="legend">Solid / ✓ = paid, cleared or received. Dashed = unpaid or expected.{m.today ? ` Blue box = today (${mon} ${m.today}).` : ""} Running balance is net from {mon} 1, starting at $0 (income − bills − weekly bucket set-aside).{remLabel} Daily bucket lines under each day stay display-only.</div>
       <div className="hdr">{["Sun","Mon","Tue","Wed","Thu","Fri","Sat","Week"].map((d) => <div key={d}>{d}</div>)}</div>
       {weeks.map((days, wi) => {
-        let inn = 0, out = 0;
-        days.forEach((d) => (DAYS[d] || []).forEach((x) => (x.s === "+" ? (inn += x.a) : (out += x.a))));
+        const { inn, out, bk } = weekStats[wi];
         const bal = runs[wi];
         const firstIn = Math.max(days[0], 1), lastIn = Math.min(days[6], dim);
         const sh = bal < 0 ? PALETTE[Math.max(1, levels[wi]) - 1] : null;
+        const bkNote = bk.mode === "est" ? `incl. ${fmtD(bk.amount)} buckets est.` : `incl. ${fmtD(bk.amount)} buckets`;
         return (
           <div key={wi}>
             <div className="wl">Week {wi + 1}: {mon} {firstIn}–{lastIn}</div>
@@ -213,10 +279,11 @@ function Calendar({ m }: { m: Month }) {
               })}
               <div className={"sum" + (bal < 0 ? " neg" : " pos")} style={sh ? { background: sh.background, borderColor: sh.borderColor } : undefined}>
                 <b>Week {wi + 1}</b>
-                <div style={{ color: "#15803d" }}>In +{fmt(inn)}</div>
-                <div style={{ color: "#b91c1c" }}>Out −{fmt(out)}</div>
-                <div>Net {signed(inn - out)}</div>
-                <div><b style={{ display: "inline" }}>Running {signed(bal)}</b></div>
+                <div style={{ color: "#15803d" }}>In +{fmtD(inn)}</div>
+                <div style={{ color: "#b91c1c" }}>Out −{fmtD(out)}</div>
+                <div style={{ color: "#64748b", fontSize: 11 }}>{bkNote}</div>
+                <div>Net {signedD(inn - out)}</div>
+                <div><b style={{ display: "inline" }}>Running {signedD(bal)}</b></div>
               </div>
             </div>
           </div>
@@ -229,7 +296,7 @@ function Calendar({ m }: { m: Month }) {
       </div>
       <div className="sum" style={{ marginTop: 6 }}>
         <b>Spending buckets: {fmt(c.planned)} budgeted, {fmt(c.spent)} spent, {c.planned - c.spent >= 0 ? fmt(c.planned - c.spent) + " left" : fmt(c.spent - c.planned) + " over"}</b>
-        <div>Week-by-week net from {mon} 1 ends at {signed(runs[runs.length - 1] || 0)}. After undated items and buckets ({m.past ? "actual spend" : "budgeted"}), the month's {m.past ? "actual" : "projected"} net is {signed(c.net)}.</div>
+        <div>Week-by-week running (with bucket set-aside) ends at {signedD(runs[runs.length - 1] || 0)}. After undated items and full-month buckets ({m.past ? "actual spend" : "budgeted"}), the month's {m.past ? "actual" : "projected"} net is {signed(c.net)}.</div>
       </div>
     </div>
   );
@@ -293,11 +360,12 @@ export default function App() {
   const [key, setKey] = useState(DEFAULT_KEY);
   const m = MONTHS[key];
   return (
-    <Page title="Monthly Budget — Sample" width="wide" summary={`Sample data only. Calendar view of each month with a month switch. Status as of ${AS_OF}.`} sources={["GrokBudgetTracker (Supabase) — sample data"]}>
+    <Page title="Monthly Budget — Sample" width="wide" summary={`Sample data only. Calendar view of each month with a month switch. Status as of ${AS_OF}. On a phone, prefer the Weekly snapshot HTML (templates/weekly-snapshot.html) — same week math, one week at a time.`} sources={["GrokBudgetTracker (Supabase) — sample data"]}>
       <div className="msw">
         <style>{CSS}</style>
         {keys.map((k) => <button key={k} className={k === key ? "on" : ""} onClick={() => setKey(k)}>{MONTHS[k].label}</button>)}
       </div>
+      <Text>On a phone the month grid is hard to read — use the Weekly snapshot (receipt formula + trajectory). Same week math and running balance as the Week column below.</Text>
       <MonthView m={m} />
     </Page>
   );

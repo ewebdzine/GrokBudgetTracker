@@ -35,3 +35,10 @@ python3 build_blank.py --out sample/output
 - `config.json` is git-ignored because it usually holds your real labels.
 
 - `monthly-calendar.canvas.tsx` + `MONTHLY_CALENDAR.md`: Monthly Budget Page in a calendar view with a month switch (sample data only).
+
+## Weekly snapshot (phone-first)
+- `weekly-snapshot.html`: one-week view of the Monthly Budget calendar for phones (~390px). Receipt formula (carried + income − fixed − one-offs − bucket set-aside); day-by-day list; coming-up-before-paycheck; month trajectory; purple bucket bars. Self-contained (inline CSS/JS, JSON in `#data`). Bucket set-aside math matches the calendar Week column.
+- `WEEKLY_SNAPSHOT.md`: how Grok fills it from Supabase.
+- `sample/weekly-snapshot-example.json`: example data only (matches the calendar sample month).
+- On narrow screens, prefer this over the full calendar grid ([MONTHLY_CALENDAR.md](MONTHLY_CALENDAR.md) § On phones).
+
