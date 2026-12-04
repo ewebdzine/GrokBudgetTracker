@@ -1,4 +1,4 @@
--- FAKE sample data for trying the tracker. Run after all migrations (0001-0008). Every name/amount is invented.
+-- FAKE sample data for trying the tracker. Run after all migrations (0001-0009). Every name/amount is invented.
 insert into public.accounts (id,name,nickname,institution,account_type,last4,mask,kind,owner_name,funding_role) values
  ('chk-bills','Bills checking','Bills checking','Example Community Bank','checking','1111','1111','checking','Alex Sample','bills'),
  ('card-spend','Spending debit card','Spending card','Example Fintech','checking','2222','2222','checking','Alex Sample','spending'),
@@ -18,6 +18,20 @@ insert into public.bill_instances (template_id,month,due_date,amount,status,paid
         case when due_day<=12 then default_amount end, case when due_day<=12 then make_date(2026,1,due_day) end, case when due_day<=12 then 'chk-bills' end
  from public.bill_templates;
 insert into public.one_off_bills (id,payee,amount,month,due_date,status) values ('dentist-2026-01','Example Dental',180,'2026-01-01','2026-01-25','unpaid');
+-- Fake payment pages only (example.com). Instructions name a password-manager item; they hold no password.
+update public.bill_templates set autopay = true,
+  payment_url = 'https://example.com/pay/electric',
+  payment_instructions = 'Use the Example Power login in your password manager (item "Example Power"). Open Pay bill and confirm the amount.'
+  where id = 'electric';
+update public.bill_templates set autopay = true where id = 'streaming';
+update public.bill_templates set
+  payment_url = 'https://example.com/pay/internet',
+  payment_instructions = 'Use the Example ISP login in your password manager (item "Example ISP"). Choose the bills account ending 1111 and submit.'
+  where id = 'internet';
+update public.one_off_bills set
+  payment_url = 'https://example.com/pay/dental',
+  payment_instructions = 'Use the Example Dental login in your password manager (item "Example Dental"). Open Pay bill and confirm the amount.'
+  where id = 'dentist-2026-01';
 insert into public.spending_budgets values ('groceries','Groceries',500,'card-spend',1),('fuel','Fuel',250,'card-spend',2),('dining','Food (eating out)',150,'card-spend',3),('shopping','Shopping',100,'card-spend',4);
 insert into public.budget_months (budget_id,month,planned,spent) values ('groceries','2026-01-01',500,310),('fuel','2026-01-01',250,120),('dining','2026-01-01',150,95),('shopping','2026-01-01',100,40);
 insert into public.transfers values ('budget-2026-01','2026-01-01','chk-bills','card-spend',1000,1000,'2026-01-02',null,'done','Monthly spending budget');

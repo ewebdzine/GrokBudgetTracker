@@ -6,8 +6,8 @@ A personal **budget + debt-snowball tracker** that runs inside **Grok Bot**, wit
 
 ## Features
 - **Account registry (required)** - every tracked checking, savings, credit-card, Venmo, PayPal or cash account is a row in `accounts` with nickname, institution, type, last 4, owner, Plaid connection status and a funding role (bills / spending / debt ...).
-- **Fixed bills** - `bill_templates` define recurring bills; each month gets `bill_instances` (unpaid -> paid -> cleared).
-- **One-off bills** - irregular bills (`one_off_bills`), with carry-over to the next month.
+- **Fixed bills** - `bill_templates` define recurring bills, including whether the vendor bills them automatically (`autopay`) and how to pay online (`payment_url`, `payment_instructions`). Each month gets `bill_instances` (unpaid -> paid -> cleared). The payment fields stay on the template.
+- **One-off bills** - irregular bills (`one_off_bills`), with the same autopay and payment fields, and carry-over to the next month. Payment instructions name which password-manager login to use. They never hold a password, PIN, full card number or security answer.
 - **Bill photos and receipts** - send a photo; Grok reads it, confirms, stores the file in your private Supabase Storage bucket and links it (`documents`).
 - **Spending buckets** - monthly budgets (`spending_budgets` + `budget_months`) such as Groceries, Fuel, Dining out, Shopping. Ask "show me my buckets" or "show me my groceries bucket" and Grok replies with a bucket chart ([examples](docs/images/buckets/)).
 - **Expense types** - every transaction is labeled `recurring_fixed`, `one_off`, `budget_bucket`, `transfer` or `income`, and linked to the bill, one-off or bucket it belongs to.
@@ -17,8 +17,8 @@ A personal **budget + debt-snowball tracker** that runs inside **Grok Bot**, wit
 - **Debt snowball** - `debts` + `debt_payments`; the report generator simulates snowball and avalanche payoff dates.
 - **Any transaction source** - one `transactions` table for Plaid bank/card feeds, Venmo, PayPal, CSV imports and manual entry (`source` + `external_id`).
 - **Split payments** - `transaction_allocations` splits one transaction across bills, one-offs, budget buckets and debts.
-- **Daily huddle** (formerly Daily Transaction Review) - every morning the bot pulls new transactions and asks about every one, one at a time, with clickable options and a custom typed answer (it may suggest a match and writes the category only after you pick or type); lists bills overdue or due in the next 7 days and offers to pay ones with a saved pay-online link (card on file, only after your yes per bill); shows the bucket chart when buckets changed and calls out any bucket over or near budget. Balances, totals and lists of bills or charges in chat use an old-style paper receipt. Quiet when there is nothing to report.
-- **Low balance watch** - every 4 hours during the day the bot checks each checking balance against the bills due before your next deposit (plus charges you usually pay around this time of month) and alerts you if you'd come up short, go below a cushion or are negative, naming the bills, shortfall and next deposit. Quiet otherwise, no repeat alerts ([templates/low_balance_watch.sql](templates/low_balance_watch.sql)).
+- **Daily huddle** (formerly Daily Transaction Review) - every morning the bot pulls new transactions and asks about every one, one at a time, with clickable options and a custom typed answer (it may suggest a match and writes the category only after you pick or type); lists bills overdue or due in the next 7 days. Autopay bills are marked on autopay and are not offered for payment. Other bills with a payment URL (or an older `pay: <url>` note) can be paid with the card on file, only after your yes for that bill. It shows the bucket chart when buckets changed and calls out any bucket over or near budget. Balances, totals and lists of bills or charges in chat use an old-style paper receipt. Quiet when there is nothing to report.
+- **Low balance watch** - every 4 hours during the day the bot checks each checking balance against the bills due before your next deposit (plus charges you usually pay around this time of month) and alerts you if you'd come up short, go below a cushion or are negative, naming the bills, shortfall and next deposit. Autopay bills still count, because the vendor drafts them, and are labeled autopay. Quiet otherwise, no repeat alerts ([templates/low_balance_watch.sql](templates/low_balance_watch.sql)).
 - **Daily bank sync** - the bot pulls new transactions from the Finance (Plaid-based) connector and leaves every one for you to categorize, one at a time. It never categorizes a transaction on its own.
 - **Monthly dashboard and PDFs** - `templates/build_reports.py` renders an HTML dashboard, a *Monthly Budget Plan* PDF and a *Where the Money Went* PDF from one JSON snapshot. `templates/build_blank.py` prints blank fill-in-by-pencil versions.
 
@@ -50,7 +50,7 @@ Finance connector (Plaid) --daily--> Finance bot --SQL via Supabase connector-->
 Full walkthrough: [ONBOARDING.md](ONBOARDING.md). Short version:
 1. **Create a free Supabase account** at [supabase.com/dashboard/sign-up](https://supabase.com/dashboard/sign-up) and **create one project** (free plan: 500 MB, no automatic backups, pauses after about a week idle; check current pricing for Pro).
 2. **Connect the Supabase connector** in Grok Bot and confirm the bot can list your project.
-3. **Apply the migrations in order** (`supabase/migrations/0001` -> `0008`). Have the bot explain each one and wait for your OK before running it.
+3. **Apply the migrations in order** (`supabase/migrations/0001` -> `0009`). Have the bot explain each one and wait for your OK before running it.
 4. **Load the category template**: `supabase/seed_categories.sql` (edit first if you want).
 5. **Register your bank accounts** (required): one `accounts` row per account; then connect each one through the Finance connector and record its Plaid ids. See ONBOARDING step 5.
 6. **Seed settings**: `settings` rows `snowball` (`{"extra_per_month": 0}`) and `balances` (`{"<account id>": {"available": 0}}`).
@@ -62,7 +62,7 @@ Full walkthrough: [ONBOARDING.md](ONBOARDING.md). Short version:
 See [prompts/daily-use.md](prompts/daily-use.md). Examples:
 - "Sync my checking and review new transactions with me, one at a time."
 - "What's left to pay this month?"
-- "Log a one-off: dentist $180 due the 25th."
+- "Log a one-off: dentist $180 due the 25th. The vendor does not auto-charge it. Payment page is https://example.com/pay/dental; use the Example Dental login in my password manager."
 - "Set up a Shopping bucket, $100 a month, from my spending card."
 - "Build this month's dashboard and PDFs."
 - "When is the snowball done if I add $100 a month?"

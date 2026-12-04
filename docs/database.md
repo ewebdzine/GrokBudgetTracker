@@ -1,6 +1,6 @@
 # Database map
 
-Postgres on Supabase, schema `public`. Built by `supabase/migrations/0001`-`0008` in order.
+Postgres on Supabase, schema `public`. Built by `supabase/migrations/0001`-`0009` in order.
 Money: bills, budgets, debts and allocations are positive; in `transactions`, **negative = money out, positive = money in**.
 Months are stored as the first day of the month (`2026-01-01`).
 
@@ -76,14 +76,26 @@ Expected income: `id`, `name`, `expected_amount` (per payment), `frequency` (`we
 ### income_events (0001, extended 0007) - the income table
 Actual money received: `id` text PK, `transaction_id` -> transactions (the matching deposit; unique), `source_id` -> income_sources (null for one-offs), `month`, `received_date`, `amount`, `account_id`, `plaid_id`, `kind` (`income`, `one_off_income`, `transfer_in`, `refund`), `inferred` (bot guessed the source), `notes`. Refunds are tracked but not counted as income.
 
-### bill_templates (0001, +category_id 0004)
+### bill_templates (0001, +category_id 0004, +autopay and payment fields 0009)
 Recurring bill definitions: `id`, `name`, `default_amount`, `due_day` or `week` (1-5 when only the week is known), `category` (label), `category_id` -> categories, `payee_hint` (text the bank description starts with, used for matching), `unverified` (not yet confirmed against a real bill), `active`.
 
-### bill_instances (0001)
-One row per bill per month (`unique (template_id, month)`): `id`, `template_id`, `month`, `due_date`, `amount` (planned), `estimated`, `status` (`unpaid` -> `paid` when you pay it -> `cleared` when the bank shows it), `paid_amount`, `paid_date`, `paid_from` -> accounts, `cleared_plaid_id`, `notes`.
+Autopay and how to pay describe the bill itself, so they live here and are not copied onto each month's instance:
 
-### one_off_bills (0001, +category_id 0004)
+| Column | Type | Meaning |
+|---|---|---|
+| autopay | boolean not null, default false | The vendor charges this bill automatically (autopay / auto-draft). The user does not pay it by hand |
+| payment_url | text | Payment page URL |
+| payment_instructions | text | Which password-manager login to use, which menu to open, what to confirm |
+
+`payment_instructions` must never hold a password, PIN, full card number or security answer. Those stay in the user's password manager (for example 1Password). The text only names which login to use. A legacy `pay: <url>` line may still sit in `bill_instances.notes`. Migration 0009 copies it into `payment_url` only when every such line for that template is the same single http(s) URL, and it never changes the notes. The huddle uses `payment_url` first, and that notes line only when `payment_url` is empty.
+
+### bill_instances (0001)
+One row per bill per month (`unique (template_id, month)`): `id`, `template_id`, `month`, `due_date`, `amount` (planned), `estimated`, `status` (`unpaid` -> `paid` when you pay it -> `cleared` when the bank shows it), `paid_amount`, `paid_date`, `paid_from` -> accounts, `cleared_plaid_id`, `notes`. Autopay, `payment_url` and `payment_instructions` are not stored here; read them from the template. `notes` may still contain an older `pay: <url>` line.
+
+### one_off_bills (0001, +category_id 0004, +autopay and payment fields 0009)
 Irregular bills: `id` text PK (e.g. `dentist-2026-01`), `payee`, `amount`, `month`, `received_date`, `due_date`, `receipt_path` (photo of the bill), `carried_over_from` (month it rolled from), `status`, `paid_date`, `paid_from` -> accounts, `cleared_plaid_id`, `unverified`, `notes`. Unpaid one-offs from earlier months show in later months.
+
+A one-off has no template, so it has the same three columns: `autopay` (boolean not null, default false), `payment_url` and `payment_instructions`. The same rule applies: instructions name which password-manager login to use and never hold a password, PIN, full card number or security answer. Migration 0009 copies a single clean `pay: https://...` line from `notes` into `payment_url` and leaves `notes` unchanged. Several links, or a line that is not an http(s) URL, are left for the huddle to ask about.
 
 ### spending_budgets (0001, +FK 0003, +category_id 0004)
 Buckets: `id`, `name`, `monthly_amount`, `funded_by` -> accounts (which account the money comes from), `sort`, `category_id`.
@@ -162,10 +174,10 @@ Key/value JSON: `snowball` -> `{"extra_per_month": 200}`; `balances` -> `{"<acco
 ## Functions
 - **income_expected_count(freq, anchor, due_day, month)** (0007): how many payments a source should make in a month.
 - **tx_sync_pending()** (0006): trigger function keeping `pending` = (`bank_status` = 'pending').
-- **dashboard_snapshot(p_month date) returns jsonb** (0002): everything the report templates need for one month: `month`, `summary`, `balances`, `snowball`, `income_sources`, `income_events`, `bills` (instances joined to templates), `one_offs` (this month + unpaid older), `budgets`, `transfers`, `transactions` (with matched bill/one-off name), `debts` (with paid to date).
+- **dashboard_snapshot(p_month date) returns jsonb** (0002, bills extended 0009): everything the report templates need for one month: `month`, `summary`, `balances`, `snowball`, `income_sources`, `income_events`, `bills` (instances joined to templates, including `autopay`, `payment_url` and `payment_instructions` from the template), `one_offs` (this month + unpaid older; the whole row, so the same three columns are included), `budgets`, `transfers`, `transactions` (with matched bill/one-off name), `debts` (with paid to date). Report pages show an Autopay marker only. They do not print the URL or the instructions.
 
 ## How the pieces work
-- **Bills -> instances**: templates are the plan; at month rollover the bot inserts one `bill_instances` row per active template (`amount = default_amount`, `due_date` from `due_day`). Matching a transaction sets `matched_bill_instance` and moves the instance to `cleared`.
+- **Bills -> instances**: templates are the plan; at month rollover the bot inserts one `bill_instances` row per active template (`amount = default_amount`, `due_date` from `due_day`). Autopay and the payment URL/instructions stay on the template. Matching a transaction sets `matched_bill_instance` and moves the instance to `cleared`. An autopay bill still goes unpaid -> cleared when the draft posts; the user does not pay it by hand.
 - **Transactions -> categories/buckets**: each transaction gets an `expense_type`, a `category_id`, and the matching link. Bucket spends add to `budget_months.spent` for that month.
 - **Transfers**: own-account moves get `expense_type = 'transfer'` and `matched_transfer`, and are excluded from spending totals. Credit-card payments from checking are transfers too (the card purchases are what count).
 - **Debts**: payments go in `debt_payments` (or an allocation with `target_type = 'debt'`); the generator simulates snowball (by `snowball_order`) and avalanche (by APR) with `settings.snowball.extra_per_month`.

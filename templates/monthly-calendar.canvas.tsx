@@ -6,7 +6,7 @@ import { Page, Section, Text, Table, Bars, useState } from "grok/canvas";
 
 type Inc = { n: string; d: string | null; amt: number; rec: boolean; kind: string };
 // st: "unpaid" | "paid" | "cleared". pd = paid date. pf = optional paid-from label (e.g. "Rewards card"). bal = optional remaining-balance note.
-type Bill = { n: string; due: string | null; budget?: number; amt: number; st: string; pd: string | null; pf: string | null; bal?: string };
+type Bill = { n: string; due: string | null; budget?: number; amt: number; st: string; pd: string | null; pf: string | null; bal?: string; ap?: boolean };
 type Bucket = { n: string; planned: number; spent: number };
 // bd = daily bucket spend, keyed by day of month (display only, never added to the weekly In/Out/Running).
 type Month = { label: string; year: number; month: number; today: number | null; past: boolean; income: Inc[]; fixed: Bill[]; oneoffs: Bill[]; buckets: Bucket[]; notes: string[]; bd?: Record<string, { n: string; a: number }[]> };
@@ -26,8 +26,8 @@ const MONTHS: Record<string, Month> = {
     ],
     fixed: [
       { n: "Mortgage", due: "2025-12-01", budget: 1200, amt: 1200, st: "cleared", pd: "2025-12-01", pf: null },
-      { n: "StreamMax", due: "2025-12-05", budget: 16, amt: 16, st: "cleared", pd: "2025-12-05", pf: null },
-      { n: "Sample Electric", due: "2025-12-12", budget: 140, amt: 165, st: "cleared", pd: "2025-12-11", pf: null },
+      { n: "StreamMax", due: "2025-12-05", budget: 16, amt: 16, st: "cleared", pd: "2025-12-05", pf: null, ap: true },
+      { n: "Sample Electric", due: "2025-12-12", budget: 140, amt: 165, st: "cleared", pd: "2025-12-11", pf: null, ap: true },
       { n: "Example Internet", due: "2025-12-18", budget: 70, amt: 70, st: "cleared", pd: "2025-12-18", pf: null },
       { n: "Auto insurance", due: "2025-12-20", budget: 110, amt: 110, st: "cleared", pd: "2025-12-19", pf: null },
       { n: "FitApp", due: "2025-12-24", budget: 10, amt: 10, st: "cleared", pd: "2025-12-24", pf: null },
@@ -54,8 +54,8 @@ const MONTHS: Record<string, Month> = {
     ],
     fixed: [
       { n: "Mortgage", due: "2026-01-01", budget: 1200, amt: 1200, st: "cleared", pd: "2026-01-02", pf: null },
-      { n: "StreamMax", due: "2026-01-05", budget: 16, amt: 16, st: "cleared", pd: "2026-01-05", pf: null },
-      { n: "Sample Electric", due: "2026-01-12", budget: 140, amt: 152, st: "cleared", pd: "2026-01-12", pf: null },
+      { n: "StreamMax", due: "2026-01-05", budget: 16, amt: 16, st: "cleared", pd: "2026-01-05", pf: null, ap: true },
+      { n: "Sample Electric", due: "2026-01-12", budget: 140, amt: 152, st: "cleared", pd: "2026-01-12", pf: null, ap: true },
       { n: "Example Internet", due: "2026-01-18", budget: 70, amt: 70, st: "unpaid", pd: null, pf: null },
       { n: "Auto insurance", due: "2026-01-20", budget: 110, amt: 110, st: "unpaid", pd: null, pf: null },
       { n: "FitApp", due: "2026-01-24", budget: 10, amt: 10, st: "unpaid", pd: null, pf: null },
@@ -306,6 +306,7 @@ function MonthView({ m }: { m: Month }) {
   const c = compute(m);
   const mon = MON[m.month - 1];
   const fixedUnpaid = c.fixed - c.fixedPaid, oneUnpaid = c.oneoffs - c.onePaid;
+  const fixedName = (b: Bill) => (b.bal ? `${b.n} — ${b.bal}` : b.n) + (b.ap ? " · Autopay" : "");
   const statusCell = (b: Bill) => isPaid(b)
     ? { text: (b.st === "cleared" ? "Cleared" : "Paid") + (b.pd ? " " + dayLabel(b.pd) : "") + (b.pf ? ", " + b.pf : "") + (b.budget !== undefined && Math.abs(b.budget - b.amt) > 0.005 ? ` (budget ${fmt(b.budget)})` : ""), tone: "success" as const }
     : "Unpaid";
@@ -337,14 +338,14 @@ function MonthView({ m }: { m: Month }) {
       </Section>
       <Section heading="Fixed bills">
         <Table columns={["Due", "Bill", "Amount", "Status"]} rows={[
-          ...m.fixed.map((b) => [b.due ? dayLabel(b.due) : "No due day", b.bal ? `${b.n} — ${b.bal}` : b.n, fmt(b.amt), statusCell(b)]),
+          ...m.fixed.map((b) => [b.due ? dayLabel(b.due) : "No due day", fixedName(b), fmt(b.amt), statusCell(b)]),
           ["Total", `${m.fixed.length} bills`, fmt(c.fixed), `${fmt(c.fixedPaid)} paid · ${fmt(fixedUnpaid)} left`],
         ]} />
         <Text>Paid bills show the actual amount charged.</Text>
       </Section>
       <Section heading="One-off bills">
         <Table columns={["Bill", "Due", "Amount", "Status"]} rows={[
-          ...m.oneoffs.map((b) => [b.n, dayLabel(b.due), fmt(b.amt), statusCell(b)]),
+          ...m.oneoffs.map((b) => [b.ap ? `${b.n} · Autopay` : b.n, dayLabel(b.due), fmt(b.amt), statusCell(b)]),
           ["Total", "", fmt(c.oneoffs), `${fmt(oneUnpaid)} left`],
         ]} />
       </Section>

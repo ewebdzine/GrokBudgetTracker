@@ -4,7 +4,7 @@ How the Finance bot checks for a newer GrokBudgetTracker and helps the user upda
 
 ## Where versions live
 - **Installed version**: recorded at install in your memory/setup notes as `GrokBudgetTracker installed version: X.Y.Z` (ONBOARDING step 9). Also kept in the `settings` row `grokbudgettracker` (`{"version": "X.Y.Z"}`) if the user has it. If neither exists, ask the user once which version they installed (or treat it as `0.0.0` and say so).
-- **Latest version**: `https://raw.githubusercontent.com/ewebdzine/GrokBudgetTracker/main/VERSION` (one semver line, e.g. `0.11.0`).
+- **Latest version**: `https://raw.githubusercontent.com/ewebdzine/GrokBudgetTracker/main/VERSION` (one semver line, e.g. `0.12.0`).
 - **What changed**: `https://raw.githubusercontent.com/ewebdzine/GrokBudgetTracker/main/CHANGELOG.md`, one `## X.Y.Z - date` heading per release.
 
 ## Check
@@ -27,6 +27,11 @@ Send one short message in plain words:
 2. **Templates, prompts and docs**: re-pull them from `raw.githubusercontent.com/ewebdzine/GrokBudgetTracker/main/...`. Keep the user's own files: never overwrite `templates/config.json`, their routine times, or anything they customized; if a template they edited changed upstream, show the difference and ask.
 3. **Routines and setup prompt**: if the release changes a routine prompt or the setup rules, show the new text and update only after OK.
 4. **Record**: update the installed version in memory (and the `settings` row if used) to the new version, then confirm in one line what changed.
+
+## Upgrading to 0.12.0 (Autopay and payment instructions)
+- New migration `supabase/migrations/0009_bill_autopay_and_payment_instructions.sql`. Explain it in plain language, show it, and apply it only after the user says OK. It adds `autopay`, `payment_url` and `payment_instructions` to `bill_templates` and `one_off_bills`. It does not change or delete notes. It copies a legacy `pay: <url>` line into `payment_url` only when the line is a single clean http(s) URL, and for a recurring bill only when every month that has one agrees. Other notes stay put; the huddle still reads them when `payment_url` is empty.
+- After OK, replace the Daily huddle prompt and the Finance bot setup rules from docs/routines.md and prompts/finance-bot-setup.md. Autopay bills are named as on autopay and are not offered for payment. New pay-online links go in `payment_url`. `payment_instructions` never hold a password, PIN, full card number or security answer; those stay in the user's password manager, and the instructions only name which login to use.
+- Dashboard, calendar and PDF templates may show an Autopay marker. Do not print the payment URL or the instructions on those pages.
 
 ## Upgrading to 0.11.0 (Chat receipts + no auto-categorizing)
 - **Chat receipts**: balances, totals, and lists of bills, charges or transactions in chat now use an old-style paper receipt (examples in docs/workflows.md, "Showing numbers in chat"). After OK, replace the Finance bot setup rules from `prompts/finance-bot-setup.md` and the Daily huddle and Low balance watch routine prompts from docs/routines.md. The weekly snapshot HTML receipt card is unchanged. No migrations.

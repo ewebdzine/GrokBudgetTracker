@@ -24,8 +24,8 @@ For each month shown (usually last month and this month), read-only through the 
 |---|---|
 | `label`, `year`, `month`, `today`, `past` | The month; `today` = today's day number for the current month, else `null`; `past` = month has ended. |
 | `income[]` (`n`, `d`, `amt`, `rec`, `kind`) | `monthly_income` rows (source name, expected/received date, amount; `rec` = received) plus logged one-off deposits, transfers in and refunds if the user wants them shown (`kind` = `one-off` / `transfer` / `refund`). |
-| `fixed[]` (`n`, `due`, `budget`, `amt`, `st`, `pd`, `pf`, `bal?`) | `dashboard_snapshot(:m) -> 'bills'`. `budget` = planned amount, `amt` = actual charge when paid (else planned), `st` = `unpaid` / `paid` / `cleared`, `pd` = paid date, `pf` = short paid-from label if not the usual account (e.g. a card nickname), `bal` = optional remaining-balance note. Dates as `YYYY-MM-DD`; `due: null` for no due day. |
-| `oneoffs[]` | `dashboard_snapshot(:m) -> 'one_offs'` (`payee` → `n`), same fields. |
+| `fixed[]` (`n`, `due`, `budget`, `amt`, `st`, `pd`, `pf`, `bal?`, `ap?`) | `dashboard_snapshot(:m) -> 'bills'`. `budget` = planned amount, `amt` = actual charge when paid (else planned), `st` = `unpaid` / `paid` / `cleared`, `pd` = paid date, `pf` = short paid-from label if not the usual account (e.g. a card nickname), `bal` = optional remaining-balance note, `ap` = `autopay`. Dates as `YYYY-MM-DD`; `due: null` for no due day. When `ap` is true the bill name in the Fixed bills table ends with ` · Autopay`. Do not put the payment URL or instructions on the Page. |
+| `oneoffs[]` | `dashboard_snapshot(:m) -> 'one_offs'` (`payee` → `n`), same fields, including `ap` from `autopay`. |
 | `buckets[]` (`n`, `planned`, `spent`) | `dashboard_snapshot(:m) -> 'budgets'`. |
 | `bd` | Transactions matched to a bucket that month, summed per bucket per day: `{ "<day>": [{ n, a }] }`. When present, bucket spent is computed from it so bars and calendar agree. |
 | `notes[]` | 1–3 plain sentences about anything unusual (expected income not in yet, unconfirmed bills). |

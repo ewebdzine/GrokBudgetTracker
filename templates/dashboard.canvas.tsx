@@ -11,12 +11,12 @@ const DATA = {
     { source: "Part-time paycheck", frequency: "biweekly", expected: 1860, received: 620 },
   ],
   bills: [
-    { name: "Mortgage", kind: "Recurring", category: "Housing", due: "1/1", amount: 1200, status: "cleared" },
-    { name: "Streaming", kind: "Recurring", category: "Subscriptions", due: "1/5", amount: 16, status: "cleared" },
-    { name: "Electric", kind: "Recurring", category: "Utilities", due: "1/12", amount: 140, status: "cleared" },
-    { name: "Internet", kind: "Recurring", category: "Utilities", due: "1/18", amount: 70, status: "unpaid" },
-    { name: "Auto insurance", kind: "Recurring", category: "Insurance", due: "1/20", amount: 110, status: "unpaid" },
-    { name: "Example Dental", kind: "One-off", category: "Medical", due: "1/25", amount: 180, status: "unpaid" },
+    { name: "Mortgage", kind: "Recurring", category: "Housing", due: "1/1", amount: 1200, status: "cleared", autopay: false },
+    { name: "Streaming", kind: "Recurring", category: "Subscriptions", due: "1/5", amount: 16, status: "cleared", autopay: true },
+    { name: "Electric", kind: "Recurring", category: "Utilities", due: "1/12", amount: 140, status: "cleared", autopay: true },
+    { name: "Internet", kind: "Recurring", category: "Utilities", due: "1/18", amount: 70, status: "unpaid", autopay: false },
+    { name: "Auto insurance", kind: "Recurring", category: "Insurance", due: "1/20", amount: 110, status: "unpaid", autopay: false },
+    { name: "Example Dental", kind: "One-off", category: "Medical", due: "1/25", amount: 180, status: "unpaid", autopay: false },
   ],
   buckets: [
     { name: "Groceries", budget: 500, spent: 310 },
@@ -68,9 +68,11 @@ export default function BudgetDashboard() {
     return `${new Date(year, mo - 1, d).toLocaleDateString("en-US", { weekday: "short" })} ${due}`;
   };
   const dueKey = (due: string) => due.split("/").map(Number).reduce((a, b) => a * 100 + b, 0);
+  const billKind = (b: (typeof DATA.bills)[number]) =>
+    (b.category ? `${b.kind}: ${b.category}` : b.kind) + (b.autopay ? " · Autopay" : "");
   const billRow = (b: (typeof DATA.bills)[number]) => [
     b.name,
-    b.category ? `${b.kind}: ${b.category}` : b.kind,
+    billKind(b),
     b.due,
     money(b.amount),
     b.status === "unpaid" ? { text: `Due ${b.due}`, tone: "warning" as const } : { text: b.status === "cleared" ? "Cleared" : "Paid", tone: "success" as const },
@@ -122,7 +124,7 @@ export default function BudgetDashboard() {
                   {shown.length ? (
                     <Rows rows={[...shown].sort((x, y) => dueKey(x.due) - dueKey(y.due)).map((b) => ({
                       title: `${dayLabel(b.due)} · ${b.name}`,
-                      detail: b.category ? `${b.kind === "One-off" ? "One-off" : "Fixed"} · ${b.category}` : (b.kind === "One-off" ? "One-off" : "Fixed"),
+                      detail: (b.category ? `${b.kind === "One-off" ? "One-off" : "Fixed"} · ${b.category}` : (b.kind === "One-off" ? "One-off" : "Fixed")) + (b.autopay ? " · Autopay" : ""),
                       meta: money(b.amount),
                       status: b.status === "unpaid" ? { label: "Unpaid", tone: "warning" } : { label: b.status === "cleared" ? "Cleared" : "Paid", tone: "success" },
                     }))} />
