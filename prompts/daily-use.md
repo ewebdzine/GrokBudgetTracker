@@ -1,11 +1,12 @@
 # Daily-use prompts
 - "Sync my accounts and review new transactions with me, one at a time."
 - "What's left to pay this month, and what will be left in my bills account?"
-- "Log a one-off: <payee> $<amount> due the <day>." (attach a photo of the bill if you have one)
+- "Log a one-off: <payee> $<amount> due the <day>." (attach a photo of the bill if you have one; the bot asks whether the vendor bills it automatically and where to pay)
 - "That $<amount> at <store> is a budget bucket: Groceries."
 - "Split the $<amount> <payee> payment: $<x> to <bill>, $<y> to the Shopping bucket."
 - "Create a <name> bucket, $<amount> a month, from <account>."
-- "Add a fixed bill: <name>, $<amount>, due the <day>, category <category>."
+- "Add a fixed bill: <name>, $<amount>, due the <day>, category <category>." The bot also asks whether the vendor bills it automatically, and where to pay (a URL or a site name). It writes the steps itself the first time it pays the bill.
+- "Example Electric is on autopay. The site is https://example.com/pay/electric."
 - "I paid <bill> today from <account>."
 - "How is my snowball doing? What if I add $<amount> a month?"
 - "Build this month's dashboard and PDFs."

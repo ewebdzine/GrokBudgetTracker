@@ -2,7 +2,7 @@
 
 ## Bot roles
 - **One Finance bot owns the ledger.** It is the only bot that writes to the budget database. Other bots (email triage, chief of staff, etc.) send it facts: "log $X from <account> as a one-off for <payee>", "the user says this charge is Shopping".
-- The Finance bot never categorizes a bank transaction on its own. It may suggest a match, and it always asks one transaction at a time, writing the category only after the user picks or types an answer. It never posts, pays or moves money.
+- The Finance bot never categorizes a bank transaction on its own. It may suggest a match, and it always asks one transaction at a time, writing the category only after the user picks or types an answer. It never posts, pays or moves money, except a bill the user just approved in the Daily huddle. It never pays a bill marked autopay.
 
 ## Showing numbers in chat
 
@@ -82,8 +82,35 @@ Formerly "Daily Transaction Review" (same routine, renamed; the old name is an a
 
 ### 2. Bills due
 1. List unpaid `bill_instances` (fixed) and `one_off_bills` with `due_date` before today (overdue), today, or within the next 7 days: payee, amount, due date, overdue first. Show the list as a chat receipt (Showing numbers in chat).
-2. **Pay-online links**: a bill's saved link is the `pay: <url>` line in its `notes` (saved from the bill photo, see Photo -> one-off bill). For each bill with a link, offer "Pay <payee> $<amount> now with your card on file?" Ask per bill. Pay only after the user says yes to that bill; never batch, never pay without a yes, never enter a new card. After paying, set `status = 'paid'`, `paid_date`, `paid_from`, and confirm "Paid with card on file •••• 1234".
-3. Bills without a link: remind only.
+2. **Autopay**: a fixed bill is on autopay when `bill_templates.autopay` is true; a one-off when `one_off_bills.autopay` is true. Say the vendor charges it automatically and that you are watching for the charge to post. Do not offer to pay it. Do not say the user still has to pay it by hand. The draft still leaves the account, so Low balance watch still counts it.
+3. **Pay online**, only for bills that are not on autopay. Where to go is `payment_url` on `bill_templates` for a fixed bill, and on `one_off_bills` for a one-off: a URL or a site/portal name the user gave. If `payment_url` is empty, fall back to one `pay: <url>` line in notes (`bill_instances.notes` for that month's fixed bill, `one_off_bills.notes` for a one-off). That notes line is older data. A new place to pay is saved in `payment_url`, and notes are not rewritten. If notes hold more than one `pay:` line, or the line is not a place to pay, ask the user instead of guessing. For each bill with a place to pay, offer "Pay <payee> $<amount> now with your card on file?" Ask per bill. Pay only after the user says yes to that bill; never batch, never pay without a yes, never enter a new card.
+   - **No saved steps yet** (`payment_instructions` is empty): work the payment out with the user. Go where `payment_url` says, and ask only what you still need (which saved login, which account). After the payment succeeds, write the steps you actually took, in order, into `payment_instructions` — on `bill_templates` for a fixed bill, on `one_off_bills` for a one-off — and tell the user they are saved for next time.
+   - **Steps already saved**: follow them.
+   - **A step no longer matches** (a button moved, a new verification step): finish the payment with the user, then update `payment_instructions` and tell the user briefly what changed.
+   Record, in order: which password-manager login you used (the item's name only), where you clicked, which account or amount you chose, what you confirmed, and how you knew it went through (confirmation page, confirmation number). Never record a password, PIN, full card number, CVV, one-time code, or security answer in `payment_instructions`, notes, or anywhere else in the ledger. Those stay in the password manager (for example 1Password). After paying, set `status = 'paid'`, `paid_date`, `paid_from`, and confirm "Paid with card on file •••• 1234".
+4. Bills that are not on autopay and have no place to pay: remind only.
+
+Example receipt (made-up names and amounts). Offer to pay Example Internet only, and only after a yes for that bill. Example Electric gets no pay offer.
+
+```
+BILLS DUE
+--------------------------------
+Example Internet          $70.00  due 1/18
+Example Electric         $140.00  due 1/12  autopay
+--------------------------------
+Example Electric is on autopay. Watching for it to post.
+```
+
+After a first successful payment, saved steps look like this (made-up). Next time, follow them.
+
+```
+1. Open https://example.com/pay/internet
+2. Sign in with the password-manager item "Example ISP"
+3. Open Pay bill
+4. Choose the bills account ending 1111 and the amount due
+5. Confirm and submit
+6. Done when the page says Payment received and shows a confirmation number
+```
 
 ### 3. Bucket chart
 If any bucket's `spent` changed since the last huddle (new allocations), show the summary chart (`templates/bucket-chart.html`, summary view; see Showing buckets).
@@ -92,7 +119,7 @@ If any bucket's `spent` changed since the last huddle (new allocations), show th
 Call out every bucket at 90% or more of plan ("Blow money: $10 left of $120") or over ("Gas is $12.40 over its $160"). If the user asks about one, show its single-bucket chart.
 
 ### Stay quiet
-If there is nothing to review, nothing overdue or due within 7 days, and no bucket over budget, send nothing.
+If there is nothing to review, no unpaid bill (autopay or not) overdue or due within 7 days, and no bucket over budget, send nothing. An autopay bill in that window is still listed, marked on autopay, with no offer to pay it.
 
 Sample routine prompt: [docs/routines.md](routines.md).
 
@@ -101,10 +128,10 @@ Checks each checking account so a bill doesn't bounce. Read only: it never moves
 1. **Balance**: current balance per checking account from the Finance connector (balances aren't stored in the ledger).
 2. **Window**: today until the next expected deposit into that account (`income_sources.next_expected_date`, else its `due_day`; 35 days if no income is set up).
 3. **Coming out before then**:
-   - unpaid `bill_instances` and `one_off_bills` due in the window, paid from this account (or with no `paid_from` when it's the bills account), including ones up to 30 days overdue;
+   - unpaid `bill_instances` and `one_off_bills` due in the window, paid from this account (or with no `paid_from` when it's the bills account), including ones up to 30 days overdue. Autopay bills stay in this list: the vendor still drafts them. The watch JSON includes `autopay` so the alert can label them;
    - "usual" charges learned from transactions: the same payee in at least 2 of the last 3 months, $25 or more, not yet seen this month and not already a bill. Due date = its typical day of month; amount = its median. This catches the $500 insurance that always comes out around the 2nd even if it isn't set up as a bill.
 4. **Threshold**: alert when the balance is negative (`negative`), less than the total coming out (`short`), or would end below the cushion after those bills (`below_cushion`, default $100, `settings.low_balance_watch.cushion`). `templates/low_balance_watch.sql` returns all of this as JSON (example: `templates/sample/low-balance-example.json`).
-5. **Alert**: name the account balance, each bill with amount and due date, the total, the shortfall and the next deposit. Show that as a chat receipt (Showing numbers in chat). Offer to suggest a transfer, but don't make it. Example content only (made-up): checking available $420, Example Insurance $500 on Nov 2, Example Water ~$48 around Nov 4, $548 total, $128 short until an example paycheck of $1,850 on Nov 6.
+5. **Alert**: name the account balance, each bill with amount and due date, the total, the shortfall and the next deposit. Show that as a chat receipt (Showing numbers in chat). If `autopay` is true, label that bill autopay and do not tell the user to pay it by hand; it still counts toward the total. Offer to suggest a transfer, but don't make it. Example content only (made-up): checking available $420, Example Insurance $500 on Nov 2 (autopay), Example Water ~$48 around Nov 4, $548 total, $128 short until an example paycheck of $1,850 on Nov 6.
 6. **No repeats**: the last alert per account is saved in `settings` key `low_balance_watch` (`{"cushion": 100, "alerts": {"<account_id>": {"status": "short", "shortfall": 128, "bills": [...], "at": "..."}}}`). Same status, same or smaller shortfall and no new bill: stay quiet. When it's back to ok, clear the entry and say once that it's in the clear.
 
 ## Photo -> one-off bill (documents)
@@ -112,8 +139,8 @@ Checks each checking account so a bill doesn't bounce. Read only: it never moves
 2. Grok reads it: payee, amount, due date, account/invoice number (kept to last 4), and what it's for. It never stores card numbers.
 3. Grok **confirms** with one question: "Example Dental, $180.00, due 1/25 - save as `One-off bill: Medical`?" with options to fix any field, link it to an existing bill or transaction instead, or cancel.
 4. On yes: upload the file to the `bill-documents` bucket at `<yyyy>/<mm>/<uuid>-<file>` and insert the `documents` row (`doc_type`, `sha256`, `ocr_text`). If the sha256 already exists, reuse that row and say so.
-5. If the bill shows a pay-online link (a payment URL or "pay online at ..."), save it in the bill's `notes` as `pay: <url>` and tell the user it was saved.
-6. Create the `one_off_bills` record (or link an existing one, a `bill_instances` row, or a transaction) and set the document's link column.
+5. If the bill shows where to pay (a payment URL or a site name, "pay online at ..."), save that on `payment_url` and tell the user it was saved. Do not also write `pay: <url>` into notes. Leave `payment_instructions` empty. Those steps are written the first time Grok actually pays this bill. Ask whether the vendor will charge this bill automatically, and set `autopay` from the answer. Never write a password, PIN, full card number, CVV, one-time code, or security answer into any column or into `ocr_text`. If the photo or the user includes one, leave it out and say it stays in the password manager (for example 1Password).
+6. Create the `one_off_bills` record (or link an existing one, a `bill_instances` row, or a transaction) and set the document's link column. When the photo is a recurring bill, save `payment_url` and `autopay` on `bill_templates`, not on the month's instance. Leave `payment_instructions` empty until a payment is made.
 7. Later, to show it, Grok creates a signed URL (valid about 10 minutes) and opens or sends that. Never a public link.
 
 How files get into Storage: the Supabase connector runs SQL but has no Storage upload tool. Use the optional Edge Function in `supabase/functions/bill-documents` (`/upload`, `/signed-url`, protected by a secret you set in Supabase and save in the Grok vault), or upload in the Supabase dashboard (Storage > bill-documents) and let Grok insert the row.
@@ -146,7 +173,7 @@ Same rule as the Daily huddle: never categorize a bank transaction yourself, and
 - If the user picks a bucket that doesn't exist, ask whether to create it (monthly amount and funding account).
 
 ## Month rollover (1st of the month)
-1. Insert `bill_instances` for every active `bill_templates` row.
+1. Insert `bill_instances` for every active `bill_templates` row. Leave `autopay`, `payment_url` and `payment_instructions` on the template; do not copy them onto the instance.
 2. Insert `budget_months` for every bucket (`planned = monthly_amount`, `spent = 0`).
 3. Unpaid one-offs stay visible (the snapshot includes unpaid older ones); set `carried_over_from` when moving one to the new month.
 4. Create the planned `transfers` row for funding the spending account.

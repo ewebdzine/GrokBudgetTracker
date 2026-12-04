@@ -87,6 +87,7 @@ def billrow(k,b):
     name=b.get('name') or b.get('payee'); paid=b['status']!='unpaid'; d=D(b['due_date'])
     sub=(b.get('category') or '') + (' · carried over' if b.get('carried_over_from') else '')
     if b.get('unverified'): sub+=' · unverified'
+    if b.get('autopay'): sub+=' · autopay'
     if paid: st=chip('Cleared' if b['status']=='cleared' else 'Paid','ok')
     elif d and d<TODAY: st=chip(f'Past due {d.strftime("%-m/%-d")}','bad')
     else: st=chip(f'Due {d.strftime("%-m/%-d")}','warn')
@@ -205,7 +206,7 @@ ib=[[i['name'],m(i['expected_amount']),'1st',CHK(any(e.get('source_id')==i['id']
 ib+=[[('Other: '+e['notes'])[:48],m(e['amount'],True),D(e['received_date']).strftime('%-m/%-d'),CHK(True)] for e in S['income_events'] if e['kind'] in('one_off_income','transfer_in')]
 ib.append(['Total income',f'{m(inc_exp)} + other {m(other_in,True)}','',''])
 st.append(table(['Income','Expected','Date','Received'],ib,[3.6,1.6,0.6,1.2],right=(1,),center=(2,3)))
-ob=[[o['payee']+(' (carried over)' if o.get('carried_over_from') else '')+(' *' if o['unverified'] else ''),D(o['due_date']).strftime('%-m/%-d'),m(o['amount'],True),CHK(o['status']!='unpaid')] for o in oo]
+ob=[[o['payee']+(' (carried over)' if o.get('carried_over_from') else '')+(' *' if o['unverified'] else '')+(' · autopay' if o.get('autopay') else ''),D(o['due_date']).strftime('%-m/%-d'),m(o['amount'],True),CHK(o['status']!='unpaid')] for o in oo]
 ob.append(['Total one-offs','',m(planned_oo,True),f'{m(oo_left_amt,True)} left'])
 # Bills timeline: one heading per week, every bill (fixed + one-off) in due-date order on a dotted rail
 from reportlab.platypus import Flowable
@@ -242,7 +243,7 @@ def week_table(w,width):
         txt,col=tl_status(b,d)
         amt=b.get('paid_amount') if b['status']!='unpaid' and b.get('paid_amount') else b['amount']
         tag=f'<font name="Helvetica-Bold" size="{FS-2.5}" color="#888888">{"FIXED" if kind=="Fixed" else "ONE-OFF"}</font>'
-        extra=(f' <font size="{FS-1.5}" color="#A3341F">carried over</font>' if carried else '')+(' *' if b.get('unverified') else '')
+        extra=(f' <font size="{FS-1.5}" color="#A3341F">carried over</font>' if carried else '')+(' *' if b.get('unverified') else '')+(f' <font size="{FS-1.5}" color="#555555">autopay</font>' if b.get('autopay') else '')
         rows.append([d.strftime('%a %-m/%-d') if d else '—',Rail(RH,k==0,k==len(its)-1,colors.HexColor(col)),
                      Paragraph(f'{E(name)}&nbsp;{tag}{extra}',ParagraphStyle('tl',fontName='Helvetica',fontSize=FS,leading=FS+1.5)),m(amt,True),txt])
     f=width/7.0
@@ -292,7 +293,7 @@ st.append(table(['Item','Amount'],summ,[4.6,2.4],right=(1,),total=False))
 st.append(Paragraph('Excluded items: '+'; '.join(f'{D(t[0]).strftime("%-m/%-d")} {m(t[1],True)} {t[5][:38]}' for t in own+card_pay if t[1]<0),N))
 st.append(Paragraph('Where the Money Went by Budget',ParagraphStyle('h1b',parent=Hs,fontSize=15,leading=19,spaceBefore=10)))
 st.append(Paragraph('1. Fixed bills',H2))
-body,grp=grouped_bills(lambda b: ['','','','',''] if b is None else [b['name']+(' *' if b['unverified'] else ''),o_(D(b['due_date']).day),m(b['amount'],True),m(b.get('paid_amount'),True) if b['status']!='unpaid' else '',CHK(b['status']!='unpaid')])
+body,grp=grouped_bills(lambda b: ['','','','',''] if b is None else [b['name']+(' *' if b['unverified'] else '')+(' · autopay' if b.get('autopay') else ''),o_(D(b['due_date']).day),m(b['amount'],True),m(b.get('paid_amount'),True) if b['status']!='unpaid' else '',CHK(b['status']!='unpaid')])
 body.append(['Total fixed bills','',m(planned_fixed,True),m(sum(b.get('paid_amount') or 0 for b in bills if b['status']!='unpaid'),True),''])
 st.append(table(['Bill','Due','Budget','Actual','Paid'],body,[3.4,0.6,1.1,1.1,0.8],right=(2,3),center=(1,4),groups=grp))
 st.append(Paragraph('2. One-off bills',H2))
