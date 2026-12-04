@@ -4,7 +4,7 @@ How the Finance bot checks for a newer GrokBudgetTracker and helps the user upda
 
 ## Where versions live
 - **Installed version**: recorded at install in your memory/setup notes as `GrokBudgetTracker installed version: X.Y.Z` (ONBOARDING step 9). Also kept in the `settings` row `grokbudgettracker` (`{"version": "X.Y.Z"}`) if the user has it. If neither exists, ask the user once which version they installed (or treat it as `0.0.0` and say so).
-- **Latest version**: `https://raw.githubusercontent.com/ewebdzine/GrokBudgetTracker/main/VERSION` (one semver line, e.g. `0.10.0`).
+- **Latest version**: `https://raw.githubusercontent.com/ewebdzine/GrokBudgetTracker/main/VERSION` (one semver line, e.g. `0.11.0`).
 - **What changed**: `https://raw.githubusercontent.com/ewebdzine/GrokBudgetTracker/main/CHANGELOG.md`, one `## X.Y.Z - date` heading per release.
 
 ## Check
@@ -27,6 +27,10 @@ Send one short message in plain words:
 2. **Templates, prompts and docs**: re-pull them from `raw.githubusercontent.com/ewebdzine/GrokBudgetTracker/main/...`. Keep the user's own files: never overwrite `templates/config.json`, their routine times, or anything they customized; if a template they edited changed upstream, show the difference and ask.
 3. **Routines and setup prompt**: if the release changes a routine prompt or the setup rules, show the new text and update only after OK.
 4. **Record**: update the installed version in memory (and the `settings` row if used) to the new version, then confirm in one line what changed.
+
+## Upgrading to 0.11.0 (Chat receipts + no auto-categorizing)
+- **Chat receipts**: balances, totals, and lists of bills, charges or transactions in chat now use an old-style paper receipt (examples in docs/workflows.md, "Showing numbers in chat"). After OK, replace the Finance bot setup rules from `prompts/finance-bot-setup.md` and the Daily huddle and Low balance watch routine prompts from docs/routines.md. The weekly snapshot HTML receipt card is unchanged. No migrations.
+- **No auto-categorizing**: the bot no longer matches or categorizes a bank transaction on its own. Every transaction is one question with clickable options (best guess first) and a custom typed answer; it writes the category only after the user picks or types. `auto_applied` stays in the database unused. Do not rewrite rows already marked `auto_applied`. No migrations.
 
 ## Upgrading to 0.10.0 (Weekly snapshot + bucket set-aside)
 - Optional new **Weekly snapshot** HTML (`templates/weekly-snapshot.html`, guide `templates/WEEKLY_SNAPSHOT.md`): phone-first one-week receipt view. Offer it when the user is on a phone or the monthly grid is hard to read; fill from the same Supabase month payload as the calendar.

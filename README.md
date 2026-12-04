@@ -17,9 +17,9 @@ A personal **budget + debt-snowball tracker** that runs inside **Grok Bot**, wit
 - **Debt snowball** - `debts` + `debt_payments`; the report generator simulates snowball and avalanche payoff dates.
 - **Any transaction source** - one `transactions` table for Plaid bank/card feeds, Venmo, PayPal, CSV imports and manual entry (`source` + `external_id`).
 - **Split payments** - `transaction_allocations` splits one transaction across bills, one-offs, budget buckets and debts.
-- **Daily huddle** (formerly Daily Transaction Review) - every morning the bot pulls new transactions, auto-matches obvious recurring bills and interviews you one transaction at a time; lists bills overdue or due in the next 7 days and offers to pay ones with a saved pay-online link (card on file, only after your yes per bill); shows the bucket chart when buckets changed and calls out any bucket over or near budget. Quiet when there is nothing to report.
+- **Daily huddle** (formerly Daily Transaction Review) - every morning the bot pulls new transactions and asks about every one, one at a time, with clickable options and a custom typed answer (it may suggest a match and writes the category only after you pick or type); lists bills overdue or due in the next 7 days and offers to pay ones with a saved pay-online link (card on file, only after your yes per bill); shows the bucket chart when buckets changed and calls out any bucket over or near budget. Balances, totals and lists of bills or charges in chat use an old-style paper receipt. Quiet when there is nothing to report.
 - **Low balance watch** - every 4 hours during the day the bot checks each checking balance against the bills due before your next deposit (plus charges you usually pay around this time of month) and alerts you if you'd come up short, go below a cushion or are negative, naming the bills, shortfall and next deposit. Quiet otherwise, no repeat alerts ([templates/low_balance_watch.sql](templates/low_balance_watch.sql)).
-- **Daily bank sync and matching** - the bot pulls new transactions from the Finance (Plaid-based) connector, matches them to bills, and asks you about the rest one at a time.
+- **Daily bank sync** - the bot pulls new transactions from the Finance (Plaid-based) connector and leaves every one for you to categorize, one at a time. It never categorizes a transaction on its own.
 - **Monthly dashboard and PDFs** - `templates/build_reports.py` renders an HTML dashboard, a *Monthly Budget Plan* PDF and a *Where the Money Went* PDF from one JSON snapshot. `templates/build_blank.py` prints blank fill-in-by-pencil versions.
 
 ## What you get
@@ -60,7 +60,7 @@ Full walkthrough: [ONBOARDING.md](ONBOARDING.md). Short version:
 
 ## Daily-use prompts
 See [prompts/daily-use.md](prompts/daily-use.md). Examples:
-- "Sync my checking and match anything to bills."
+- "Sync my checking and review new transactions with me, one at a time."
 - "What's left to pay this month?"
 - "Log a one-off: dentist $180 due the 25th."
 - "Set up a Shopping bucket, $100 a month, from my spending card."
@@ -81,7 +81,7 @@ The schema is plain Postgres and documented in [docs/database.md](docs/database.
 |---|---|
 | `ONBOARDING.md` | Step-by-step setup, including connecting each bank |
 | `docs/database.md` | Every table, view and function, with an ER diagram |
-| `docs/workflows.md` | Daily sync, matching, categorizing, month rollover, reports, bot roles |
+| `docs/workflows.md` | Daily sync, transaction interview, chat receipts, month rollover, reports, bot roles |
 | `supabase/migrations/` | Numbered SQL migrations (schema only, no data) |
 | `supabase/seed_categories.sql` | Default category list (no amounts) |
 | `supabase/seed_example.sql` | Fake sample data |

@@ -1,5 +1,5 @@
 # Daily-use prompts
-- "Sync my accounts and match anything to bills."
+- "Sync my accounts and review new transactions with me, one at a time."
 - "What's left to pay this month, and what will be left in my bills account?"
 - "Log a one-off: <payee> $<amount> due the <day>." (attach a photo of the bill if you have one)
 - "That $<amount> at <store> is a budget bucket: Groceries."

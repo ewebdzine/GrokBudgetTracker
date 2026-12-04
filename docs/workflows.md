@@ -2,15 +2,62 @@
 
 ## Bot roles
 - **One Finance bot owns the ledger.** It is the only bot that writes to the budget database. Other bots (email triage, chief of staff, etc.) send it facts: "log $X from <account> as a one-off for <payee>", "the user says this charge is Shopping".
-- The Finance bot asks the user only when it can't decide, and never posts, pays or moves money.
+- The Finance bot never categorizes a bank transaction on its own. It may suggest a match, and it always asks one transaction at a time, writing the category only after the user picks or types an answer. It never posts, pays or moves money.
+
+## Showing numbers in chat
+
+When you show balances, totals, or a list of bills, charges or transactions in chat, use an old-style paper receipt whenever you can. Installed bots follow this for those numbers in chat. The weekly snapshot HTML page has its own receipt-formula card (`templates/WEEKLY_SNAPSHOT.md`); leave that card as it is, and do not use it in place of this chat format.
+
+- Put the receipt in a monospace fenced code block.
+- First line: a short uppercase title.
+- Dashed divider lines.
+- Item labels on the left; amounts right-aligned in one column.
+- Subtotals and totals sit under a divider.
+- Optional notes at the bottom, under a divider.
+
+Example (made-up names and amounts): a transfer check with open bills.
+
+```
+   JAN TRANSFER NEEDED, CHECKING ...1111
+   ----------------------------------
+   Available now             $2,480.60
+
+   Example Property Tax     -$2,650.51
+   Example Streaming           -$43.00
+   Example Software            -$10.00
+   ----------------------------------
+   MINIMUM TRANSFER            $222.91
+
+   Example Marina             -$385.00
+   Example Wellness           -$190.00
+   ----------------------------------
+   ALL OPEN BILLS              $797.91
+   With cushion             ~$1,000.00
+   ----------------------------------
+   Not included:
+     Fed and state tax (on hold)
+     Spending buckets (~$1,125)
+```
+
+Example (made-up names and amounts): a morning list of charges.
+
+```
+JAN 3
+Example Home Loan        1,249.92  posted 1/2
+Example Hospital           204.00  pending
+Example Electric           149.31  pending  ($29 over $120 est)
+--------------------------------
+Example Trash               68.00  due 1/5
+Example Subscription        15.00  due 1/6
+```
 
 ## Daily sync (routine, e.g. 6 AM)
 1. For each `accounts` row with `connected = true`: pull new transactions through the Finance connector since `last_synced_at` (with a few days of overlap for pending -> posted).
 2. Upsert into `transactions` on `(account_id, source, external_id)`. New rows get `review_status = 'needs_review'`. When a pending item posts, update `bank_status` (`pending` -> `posted`), amount and date; that never changes `review_status`. Set `last_synced_at`.
 3. If a connection fails, set `status = 'needs_reauth'` and tell the user.
 4. Update `settings.balances` with the available balance.
-5. Run matching (below), then queue anything left for categorizing.
-6. Report only what needs the user: new uncategorized items, past-due bills, low balance. Say nothing if nothing changed.
+5. Do not match or categorize during sync. Every new row stays `review_status = 'needs_review'` until the user answers in the Daily huddle or a categorizing interview. Bill matching (below) is how to choose a suggested option, not how to write a category.
+6. Report only what needs the user: new transactions waiting for review, past-due bills, low balance. Say nothing if nothing changed. Show balances, totals and lists of bills or charges as a chat receipt (Showing numbers in chat).
 
 ## Daily huddle (routine, at the time you pick in ONBOARDING step 8)
 Formerly "Daily Transaction Review" (same routine, renamed; the old name is an alias). Four parts, in order: transactions, bills, buckets, alerts.
@@ -18,26 +65,23 @@ Formerly "Daily Transaction Review" (same routine, renamed; the old name is an a
 ### 1. Transactions
 1. **Pull**: sync every `accounts` row with `connected = true` (see Daily sync). Non-connected accounts (cash, CSV-only) are skipped unless the user uploaded a file.
 2. **Queue**: the review covers every row in `needs_review_transactions` (review_status `needs_review` or `skipped`), not just today's import, so missed days and earlier skips are included.
-3. **Auto-apply obvious matches only**: a new outgoing transaction that matches exactly one unpaid `bill_instances` row by `payee_hint` and amount (within the bill's tolerance) is matched to that **recurring bill** automatically and set to `review_status = 'auto_applied'`. Nothing else is auto-applied: no guessing one-offs, buckets or splits.
-4. **Headline**: "I found N transactions to review," then one line per account from `needs_review_by_account` with its count and total (and how many are left over from earlier days), for example
-   `Bills checking (…1111): 4 transactions, -$1,382.50` / `Spending card (…2222): 3 transactions, -$61.20`.
-   If there are only a few (about 8 or fewer), list them all (date, description, amount).
-5. **Report auto-matches**: "Matched automatically: Electric $140.00 (due 1/12) -> cleared."
-6. **Interview one transaction at a time** for everything else. Each question shows date, account, description, amount and offers prefilled options, best guess first:
-   - for deposits: `Income: <source>` (creates or links an `income_events` row with `transaction_id` and `month`), `Income: one-off`, `Refund`, `Transfer`
-   - `Recurring bill: <name>` (a near match: wrong amount or month)
+3. **Never categorize on your own**: do not set `review_status` to `categorized` or `auto_applied`, and do not write `transaction_allocations`, `expense_type`, `category_id` or any match column, until the user picks or types an answer for that transaction. `auto_applied` is a legacy status left in the schema; do not use it. A strong guess (exactly one unpaid `bill_instances` row matching `payee_hint` and amount within tolerance, or any other close match) is only a suggestion: put it first among the options. It is not applied.
+4. **Headline**: say "I found N transactions to review," then show one line per account from `needs_review_by_account` with its count and total (and how many are left over from earlier days) as a chat receipt (Showing numbers in chat). If there are only a few (about 8 or fewer), list every transaction in that receipt (date, description, amount).
+5. **Interview one transaction at a time** for every transaction in the queue, including obvious recurring-bill matches. Each question shows the date, account, description and amount, and offers clickable options, best guess first:
+   - `Recurring bill: <name>`
    - `One-off bill: <category>`
    - `Budget bucket: <name>` (always include the bucket the charge most likely fits)
    - `Split…` (then ask the parts: target and amount for each, until the parts add up to the total)
    - `Skip for now` (sets `review_status = 'skipped'`; it comes back in the next review)
-   - a typed answer (free text, e.g. "transfer to savings" or "refund").
-7. **Write**: each answer sets `review_status = 'categorized'` and `reviewed_at`, and becomes `transaction_allocations` rows (one row for a single target, several for a split: `target_type` bill / one_off / bucket / debt with the matching id and amount; buckets get `budget_month`). Also set `transactions.expense_type`, `category_id` and the simple link column, mark bills `cleared`, create a `one_off_bills` row when needed, and add bucket amounts to `budget_months.spent`. Transfers and income don't create allocations; they set `matched_transfer` / `matched_income_event`.
-8. **Income suggestions**: if `income_source_suggestions` has rows, ask "This deposit repeats about every N days at about $X. Add it as an income source?" (name, frequency, account) and link the past deposits.
-9. **Recap**: updated balance for every bucket touched ("Groceries: $310 of $500, $190 left") and anything skipped.
-10. `bank_status` (pending/posted) is shown for information only; pending items can be reviewed too.
+   - always a custom typed answer (free text, e.g. "transfer to savings" or "refund")
+   - for deposits, also offer: `Income: <source>`, `Income: one-off`, `Refund`, `Transfer`
+6. **Write** only after the user picks an option or types an answer for that transaction. Skip for now only sets `review_status = 'skipped'` (see above). Any other answer sets `review_status = 'categorized'` and `reviewed_at`, and becomes `transaction_allocations` rows (one row for a single target, several for a split: `target_type` bill / one_off / bucket / debt with the matching id and amount; buckets get `budget_month`). Also set `transactions.expense_type`, `category_id` and the simple link column, mark bills `cleared`, create a `one_off_bills` row when needed, and add bucket amounts to `budget_months.spent`. Transfers and income don't create allocations; they set `matched_transfer` / `matched_income_event`. For an income pick, create or link an `income_events` row with `transaction_id` and `month`. Never set `review_status = 'auto_applied'`.
+7. **Income suggestions**: if `income_source_suggestions` has rows, ask "This deposit repeats about every N days at about $X. Add it as an income source?" (name, frequency, account) and, only after a yes, link the past deposits.
+8. **Recap**: updated balance for every bucket touched and anything skipped, as a chat receipt when you are showing more than one figure (Showing numbers in chat).
+9. `bank_status` (pending/posted) is shown for information only; pending items can be reviewed too.
 
 ### 2. Bills due
-1. List unpaid `bill_instances` (fixed) and `one_off_bills` with `due_date` before today (overdue), today, or within the next 7 days: payee, amount, due date, overdue first.
+1. List unpaid `bill_instances` (fixed) and `one_off_bills` with `due_date` before today (overdue), today, or within the next 7 days: payee, amount, due date, overdue first. Show the list as a chat receipt (Showing numbers in chat).
 2. **Pay-online links**: a bill's saved link is the `pay: <url>` line in its `notes` (saved from the bill photo, see Photo -> one-off bill). For each bill with a link, offer "Pay <payee> $<amount> now with your card on file?" Ask per bill. Pay only after the user says yes to that bill; never batch, never pay without a yes, never enter a new card. After paying, set `status = 'paid'`, `paid_date`, `paid_from`, and confirm "Paid with card on file •••• 1234".
 3. Bills without a link: remind only.
 
@@ -60,7 +104,7 @@ Checks each checking account so a bill doesn't bounce. Read only: it never moves
    - unpaid `bill_instances` and `one_off_bills` due in the window, paid from this account (or with no `paid_from` when it's the bills account), including ones up to 30 days overdue;
    - "usual" charges learned from transactions: the same payee in at least 2 of the last 3 months, $25 or more, not yet seen this month and not already a bill. Due date = its typical day of month; amount = its median. This catches the $500 insurance that always comes out around the 2nd even if it isn't set up as a bill.
 4. **Threshold**: alert when the balance is negative (`negative`), less than the total coming out (`short`), or would end below the cushion after those bills (`below_cushion`, default $100, `settings.low_balance_watch.cushion`). `templates/low_balance_watch.sql` returns all of this as JSON (example: `templates/sample/low-balance-example.json`).
-5. **Alert**: e.g. "Heads up: Checking has $420. Car Insurance $500 comes out Nov 2 and Water ~$48 around Nov 4, $548 total. You're $128 short until your paycheck ($1,850) on Nov 6." Offer to suggest a transfer, but don't make it.
+5. **Alert**: name the account balance, each bill with amount and due date, the total, the shortfall and the next deposit. Show that as a chat receipt (Showing numbers in chat). Offer to suggest a transfer, but don't make it. Example content only (made-up): checking available $420, Example Insurance $500 on Nov 2, Example Water ~$48 around Nov 4, $548 total, $128 short until an example paycheck of $1,850 on Nov 6.
 6. **No repeats**: the last alert per account is saved in `settings` key `low_balance_watch` (`{"cushion": 100, "alerts": {"<account_id>": {"status": "short", "shortfall": 128, "bills": [...], "at": "..."}}}`). Same status, same or smaller shortfall and no new bill: stay quiet. When it's back to ok, clear the entry and say once that it's in the clear.
 
 ## Photo -> one-off bill (documents)
@@ -74,24 +118,31 @@ Checks each checking account so a bill doesn't bounce. Read only: it never moves
 
 How files get into Storage: the Supabase connector runs SQL but has no Storage upload tool. Use the optional Edge Function in `supabase/functions/bill-documents` (`/upload`, `/signed-url`, protected by a secret you set in Supabase and save in the Grok vault), or upload in the Supabase dashboard (Storage > bill-documents) and let Grok insert the row.
 
-## Bill matching
-For each new outgoing transaction:
-1. **Fixed bills**: find an unpaid `bill_instances` row this month (or last month if overdue) whose template `payee_hint` matches the start of the description and whose amount is within tolerance (exact for most bills; utilities can vary). Set `matched_bill_instance`, `expense_type = 'recurring_fixed'`, instance `status = 'cleared'`, `paid_amount`, `paid_date`, `paid_from`.
-2. **One-offs**: match an unpaid `one_off_bills` row by payee and amount; set `matched_one_off`, `expense_type = 'one_off'`, status `cleared`.
-3. **Transfers**: description shows a move between two registered accounts (or a card payment) -> `expense_type = 'transfer'`, link or create a `transfers` row.
-4. **Income**: a deposit matching an `income_sources` row (account, amount within tolerance, around the expected date) -> create or link an `income_events` row with `transaction_id`, set `matched_income_event`, `expense_type = 'income'`, and advance `next_expected_date`.
-5. **Split payments**: one charge covering several bills or a bill plus bucket spending -> write `transaction_allocations` rows and check `allocation_check.unallocated = 0`.
-Anything ambiguous stays uncategorized for the user.
+## Bill matching (suggestions only)
+Use this only to choose the first clickable option in the interview. Do not write `expense_type`, `category_id`, a match column, `transaction_allocations` or `review_status` until the user picks or types an answer. Never set `review_status = 'auto_applied'` (`auto_applied` is a legacy value left in the schema).
+
+For each transaction still in review, look for a best guess:
+1. **Fixed bills**: an unpaid `bill_instances` row this month (or last month if overdue) whose template `payee_hint` matches the start of the description and whose amount is within tolerance (exact for most bills; utilities can vary). If one row matches, offer `Recurring bill: <name>` first.
+2. **One-offs**: an unpaid `one_off_bills` row with the same payee and amount. Offer `One-off bill: <category>` first.
+3. **Transfers**: the description shows a move between two registered accounts (or a card payment). Offer `Transfer` first.
+4. **Income**: a deposit matching an `income_sources` row (account, amount within tolerance, around the expected date). Offer `Income: <source>` first.
+5. **Buckets**: a charge that fits one spending bucket. Offer `Budget bucket: <name>`.
+6. **Split payments**: one charge that looks like several bills, or a bill plus bucket spending. Offer `Split…`. After the user picks it, ask the parts until they add up to the total.
+
+A guess is never applied on its own, including an exact recurring-bill match. If nothing is close, still ask, with the nearest options first. After the user answers, write as in the Daily huddle **Write** step: set the match columns and `expense_type`, mark a confirmed bill `cleared` with `paid_amount`, `paid_date` and `paid_from`, link or create a `transfers` row for a confirmed transfer, and for a confirmed income pick create or link an `income_events` row and advance `next_expected_date`. For a confirmed split, write `transaction_allocations` and check `allocation_check.unallocated = 0`.
 
 ## Categorizing (asking the user, outside the daily huddle)
-- Show the full list first (date, amount, description, account), then **ask one item at a time** so the user can just tap or type an answer.
-- Each option is labeled with what it is:
+Same rule as the Daily huddle: never categorize a bank transaction yourself, and never set `auto_applied`.
+- Show the full list first as a chat receipt (date, amount, description, account; Showing numbers in chat), then **ask one item at a time** so the user can tap an option or type an answer.
+- Each question shows the date, account, description and amount, and offers clickable options, best guess first:
+  - `Recurring bill: <bill name>`
   - `One-off bill: <category>` (for example `One-off bill: Medical`)
   - `Budget bucket: <bucket name>` (for example `Budget bucket: Groceries`); include the matching bucket whenever the charge looks like it fits one
-  - `Recurring bill: <bill name>` when it looks like a fixed bill
-  - `Transfer` / `Income` / `Refund` when relevant
-  - plus a free-text "Other" choice.
-- Save the answer: set `expense_type`, `category_id`, the link column, and update `budget_months.spent` for buckets.
+  - `Split…`
+  - `Skip for now`
+  - always a custom typed answer
+  - `Transfer` / `Income: <source>` / `Refund` when the row is a deposit
+- Write only after the user picks or types an answer: set `review_status = 'categorized'` (or `skipped`), `expense_type`, `category_id`, the link column, and update `budget_months.spent` for buckets.
 - If the user picks a bucket that doesn't exist, ask whether to create it (monthly amount and funding account).
 
 ## Month rollover (1st of the month)
