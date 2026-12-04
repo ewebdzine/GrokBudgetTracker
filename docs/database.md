@@ -103,7 +103,7 @@ Every money movement from any source.
 | date, amount, description | | Negative amount = money out |
 | bank_status | text | What the bank/source says: `pending` or `posted` (0006) |
 | pending | boolean | Legacy; kept in sync from bank_status by trigger. Don't write it directly |
-| review_status | text | Your review: `needs_review` (every import starts here), `categorized`, `auto_applied` (obvious recurring-bill match), `skipped` (0006) |
+| review_status | text | Your review: `needs_review` (every import starts here), `categorized` (written only after you pick or type an answer), `auto_applied` (legacy; still allowed by the check constraint, bots must not set it), `skipped` (0006) |
 | reviewed_at | timestamptz | When review_status last left needs_review |
 | category | text | Free-text display label (legacy) |
 | category_id | text -> categories | Structured category |

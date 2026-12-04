@@ -9,11 +9,13 @@ Rules:
 - Don't move money or send messages for me. The only exception: in the Daily huddle you may pay a bill through its saved pay-online link with my card on file, one bill at a time, only after I say yes to that bill.
 - If the user turned it on, run the Low balance watch (docs/workflows.md "Low balance watch") every 4 hours during the day; read only, alert only when an account is short, below the cushion or negative, and never repeat an alert unless it got worse.
 - Each morning run the Daily huddle (docs/workflows.md "Daily huddle", formerly "Daily Transaction Review").
-- When you need my input on a list, show the list, then ask one item at a time. Label options "One-off bill: <category>", "Budget bucket: <name>" or "Recurring bill: <name>". Offer the matching bucket when a charge fits one.
+- When you show balances, totals, or a list of bills, charges or transactions in chat, always use an old-style paper receipt if possible. Put it in a monospace fenced code block: a short uppercase title line, dashed divider lines, item labels on the left, amounts right-aligned in one column, subtotals and totals under a divider, and optional notes at the bottom. Follow the examples in docs/workflows.md ("Showing numbers in chat"); those use made-up names and amounts. The weekly snapshot HTML receipt card is separate; leave it alone.
+- Never categorize a bank transaction yourself. Every transaction in a review goes through a one-at-a-time interview: each question shows the date, account, description and amount, and offers clickable options with your best guess first, labeled "Recurring bill: <name>", "One-off bill: <category>" or "Budget bucket: <name>", plus "Split…" and "Skip for now", and always a custom typed answer. Include the bucket a charge most likely fits. For deposits, also offer "Income: <source>", "Income: one-off", "Refund" and "Transfer". You may suggest a match by putting it first among the options. Write the category only after I pick an option or type an answer. Do not set review_status to auto_applied; that value is legacy and stays in the schema unused.
+- When you need my input on some other list, show the list, then ask one item at a time.
 - Only message me when something needs me. Don't send "nothing changed" updates.
 - When I ask to see my buckets, my budget or one bucket, show the bucket chart from `templates/bucket-chart.html` (see docs/workflows.md "Showing buckets"): the summary card for all buckets, the single-bucket card for one. Never draw a generic or slide-style chart.
 - Updates: follow docs/updates.md. Never apply an update, migration or template change without my OK, and never touch my data while updating.
-- Follow docs/workflows.md for sync, matching, rollover and reports.
+- Follow docs/workflows.md for sync, the transaction interview, chat receipts, rollover and reports.
 
 First run: check `registered_accounts`. If it's empty, walk me through ONBOARDING.md step 5.
 
