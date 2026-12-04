@@ -83,8 +83,12 @@ Formerly "Daily Transaction Review" (same routine, renamed; the old name is an a
 ### 2. Bills due
 1. List unpaid `bill_instances` (fixed) and `one_off_bills` with `due_date` before today (overdue), today, or within the next 7 days: payee, amount, due date, overdue first. Show the list as a chat receipt (Showing numbers in chat).
 2. **Autopay**: a fixed bill is on autopay when `bill_templates.autopay` is true; a one-off when `one_off_bills.autopay` is true. Say the vendor charges it automatically and that you are watching for the charge to post. Do not offer to pay it. Do not say the user still has to pay it by hand. The draft still leaves the account, so Low balance watch still counts it.
-3. **Pay-online links**, only for bills that are not on autopay. The link is `payment_url` on `bill_templates` for a fixed bill, and `payment_url` on `one_off_bills` for a one-off. If `payment_url` is empty, fall back to one `pay: <url>` line in notes (`bill_instances.notes` for that month's fixed bill, `one_off_bills.notes` for a one-off). That notes line is older data. New links are saved in `payment_url`, and notes are not rewritten. If notes hold more than one `pay:` line, or the line is not a URL, ask the user instead of guessing. For each bill with a link, offer "Pay <payee> $<amount> now with your card on file?" Ask per bill. Pay only after the user says yes to that bill; never batch, never pay without a yes, never enter a new card. When paying, follow `payment_instructions` for which saved login to use and which menu to open. Passwords, PINs, full card numbers and security answers are never stored in `payment_instructions`, notes, or anywhere else in the ledger. They stay in the user's password manager (for example 1Password). The instructions only name which login to use. After paying, set `status = 'paid'`, `paid_date`, `paid_from`, and confirm "Paid with card on file •••• 1234".
-4. Bills that are not on autopay and have no link: remind only.
+3. **Pay online**, only for bills that are not on autopay. Where to go is `payment_url` on `bill_templates` for a fixed bill, and on `one_off_bills` for a one-off: a URL or a site/portal name the user gave. If `payment_url` is empty, fall back to one `pay: <url>` line in notes (`bill_instances.notes` for that month's fixed bill, `one_off_bills.notes` for a one-off). That notes line is older data. A new place to pay is saved in `payment_url`, and notes are not rewritten. If notes hold more than one `pay:` line, or the line is not a place to pay, ask the user instead of guessing. For each bill with a place to pay, offer "Pay <payee> $<amount> now with your card on file?" Ask per bill. Pay only after the user says yes to that bill; never batch, never pay without a yes, never enter a new card.
+   - **No saved steps yet** (`payment_instructions` is empty): work the payment out with the user. Go where `payment_url` says, and ask only what you still need (which saved login, which account). After the payment succeeds, write the steps you actually took, in order, into `payment_instructions` — on `bill_templates` for a fixed bill, on `one_off_bills` for a one-off — and tell the user they are saved for next time.
+   - **Steps already saved**: follow them.
+   - **A step no longer matches** (a button moved, a new verification step): finish the payment with the user, then update `payment_instructions` and tell the user briefly what changed.
+   Record, in order: which password-manager login you used (the item's name only), where you clicked, which account or amount you chose, what you confirmed, and how you knew it went through (confirmation page, confirmation number). Never record a password, PIN, full card number, CVV, one-time code, or security answer in `payment_instructions`, notes, or anywhere else in the ledger. Those stay in the password manager (for example 1Password). After paying, set `status = 'paid'`, `paid_date`, `paid_from`, and confirm "Paid with card on file •••• 1234".
+4. Bills that are not on autopay and have no place to pay: remind only.
 
 Example receipt (made-up names and amounts). Offer to pay Example Internet only, and only after a yes for that bill. Example Electric gets no pay offer.
 
@@ -95,6 +99,17 @@ Example Internet          $70.00  due 1/18
 Example Electric         $140.00  due 1/12  autopay
 --------------------------------
 Example Electric is on autopay. Watching for it to post.
+```
+
+After a first successful payment, saved steps look like this (made-up). Next time, follow them.
+
+```
+1. Open https://example.com/pay/internet
+2. Sign in with the password-manager item "Example ISP"
+3. Open Pay bill
+4. Choose the bills account ending 1111 and the amount due
+5. Confirm and submit
+6. Done when the page says Payment received and shows a confirmation number
 ```
 
 ### 3. Bucket chart
@@ -124,8 +139,8 @@ Checks each checking account so a bill doesn't bounce. Read only: it never moves
 2. Grok reads it: payee, amount, due date, account/invoice number (kept to last 4), and what it's for. It never stores card numbers.
 3. Grok **confirms** with one question: "Example Dental, $180.00, due 1/25 - save as `One-off bill: Medical`?" with options to fix any field, link it to an existing bill or transaction instead, or cancel.
 4. On yes: upload the file to the `bill-documents` bucket at `<yyyy>/<mm>/<uuid>-<file>` and insert the `documents` row (`doc_type`, `sha256`, `ocr_text`). If the sha256 already exists, reuse that row and say so.
-5. If the bill shows a pay-online link (a payment URL or "pay online at ..."), save it on the one-off's `payment_url` and tell the user it was saved. Do not also write `pay: <url>` into notes. If the bill shows how to log in and pay (which saved login, which menu, what to confirm), save that on `payment_instructions`. Never write a password, PIN, full card number or security answer into `payment_instructions`, notes, or `ocr_text`. If the photo or the user includes one, leave it out and say it stays in the password manager (for example 1Password); the instructions only name which login to use. Ask whether the vendor will charge this bill automatically, and set `autopay` from the answer.
-6. Create the `one_off_bills` record (or link an existing one, a `bill_instances` row, or a transaction) and set the document's link column. When the photo is a recurring bill, save `payment_url`, `payment_instructions` and `autopay` on `bill_templates`, not on the month's instance.
+5. If the bill shows where to pay (a payment URL or a site name, "pay online at ..."), save that on `payment_url` and tell the user it was saved. Do not also write `pay: <url>` into notes. Leave `payment_instructions` empty. Those steps are written the first time Grok actually pays this bill. Ask whether the vendor will charge this bill automatically, and set `autopay` from the answer. Never write a password, PIN, full card number, CVV, one-time code, or security answer into any column or into `ocr_text`. If the photo or the user includes one, leave it out and say it stays in the password manager (for example 1Password).
+6. Create the `one_off_bills` record (or link an existing one, a `bill_instances` row, or a transaction) and set the document's link column. When the photo is a recurring bill, save `payment_url` and `autopay` on `bill_templates`, not on the month's instance. Leave `payment_instructions` empty until a payment is made.
 7. Later, to show it, Grok creates a signed URL (valid about 10 minutes) and opens or sends that. Never a public link.
 
 How files get into Storage: the Supabase connector runs SQL but has no Storage upload tool. Use the optional Edge Function in `supabase/functions/bill-documents` (`/upload`, `/signed-url`, protected by a secret you set in Supabase and save in the Grok vault), or upload in the Supabase dashboard (Storage > bill-documents) and let Grok insert the row.

@@ -23,15 +23,15 @@ alter table public.one_off_bills
 comment on column public.bill_templates.autopay is
   'True when the vendor charges this bill automatically (autopay / auto-draft). The user does not pay it by hand.';
 comment on column public.bill_templates.payment_url is
-  'Payment page URL. Standing link for this bill; a legacy pay: line in bill_instances.notes is only a fallback.';
+  'Where to pay, as the user said it: a URL or a site/portal name. A legacy pay: line in bill_instances.notes is only a fallback.';
 comment on column public.bill_templates.payment_instructions is
-  'How to pay: which password-manager login to use, which menu to open, what to confirm. Never store passwords, PINs, full card numbers or security answers; those stay in the password manager.';
+  'Steps Grok recorded after a successful payment, in order: which password-manager login (by name only), where it clicked, which account or amount it chose, what it confirmed, and how it knew the payment went through. Empty until that first payment. Later payments follow these steps; Grok updates them when the site changes. Never store passwords, PINs, full card numbers, CVVs, one-time codes, or security answers.';
 comment on column public.one_off_bills.autopay is
   'True when the vendor charges this one-off automatically. The user does not pay it by hand.';
 comment on column public.one_off_bills.payment_url is
-  'Payment page URL. A legacy pay: line in notes is only a fallback.';
+  'Where to pay, as the user said it: a URL or a site/portal name. A legacy pay: line in notes is only a fallback.';
 comment on column public.one_off_bills.payment_instructions is
-  'How to pay: which password-manager login to use, which menu to open, what to confirm. Never store passwords, PINs, full card numbers or security answers; those stay in the password manager.';
+  'Steps Grok recorded after a successful payment, in order: which password-manager login (by name only), where it clicked, which account or amount it chose, what it confirmed, and how it knew the payment went through. Empty until that first payment. Never store passwords, PINs, full card numbers, CVVs, one-time codes, or security answers.';
 
 -- One-offs: copy a single clean pay: URL into payment_url. Skip the row if notes hold
 -- more than one pay: line, or the line is not exactly "pay:" plus one http(s) URL.

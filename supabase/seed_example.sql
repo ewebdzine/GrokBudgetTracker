@@ -18,19 +18,18 @@ insert into public.bill_instances (template_id,month,due_date,amount,status,paid
         case when due_day<=12 then default_amount end, case when due_day<=12 then make_date(2026,1,due_day) end, case when due_day<=12 then 'chk-bills' end
  from public.bill_templates;
 insert into public.one_off_bills (id,payee,amount,month,due_date,status) values ('dentist-2026-01','Example Dental',180,'2026-01-01','2026-01-25','unpaid');
--- Fake payment pages only (example.com). Instructions name a password-manager item; they hold no password.
+-- Fake payment pages only (example.com). The user only says where to go.
+-- payment_instructions is what Grok wrote after a payment, and it holds no password, PIN, card number, CVV, or one-time code.
 update public.bill_templates set autopay = true,
-  payment_url = 'https://example.com/pay/electric',
-  payment_instructions = 'Use the Example Power login in your password manager (item "Example Power"). Open Pay bill and confirm the amount.'
+  payment_url = 'https://example.com/pay/electric'
   where id = 'electric';
 update public.bill_templates set autopay = true where id = 'streaming';
 update public.bill_templates set
   payment_url = 'https://example.com/pay/internet',
-  payment_instructions = 'Use the Example ISP login in your password manager (item "Example ISP"). Choose the bills account ending 1111 and submit.'
+  payment_instructions = E'1. Open https://example.com/pay/internet\n2. Sign in with the password-manager item "Example ISP"\n3. Open Pay bill\n4. Choose the bills account ending 1111 and the amount due\n5. Confirm and submit\n6. Done when the page says Payment received and shows a confirmation number'
   where id = 'internet';
 update public.one_off_bills set
-  payment_url = 'https://example.com/pay/dental',
-  payment_instructions = 'Use the Example Dental login in your password manager (item "Example Dental"). Open Pay bill and confirm the amount.'
+  payment_url = 'https://example.com/pay/dental'
   where id = 'dentist-2026-01';
 insert into public.spending_budgets values ('groceries','Groceries',500,'card-spend',1),('fuel','Fuel',250,'card-spend',2),('dining','Food (eating out)',150,'card-spend',3),('shopping','Shopping',100,'card-spend',4);
 insert into public.budget_months (budget_id,month,planned,spent) values ('groceries','2026-01-01',500,310),('fuel','2026-01-01',250,120),('dining','2026-01-01',150,95),('shopping','2026-01-01',100,40);
