@@ -11,13 +11,14 @@ A personal **budget + debt-snowball tracker** that runs inside **Grok Bot**, wit
 - **Bill photos and receipts** - send a photo; Grok reads it, confirms, stores the file in your private Supabase Storage bucket and links it (`documents`).
 - **Spending buckets** - monthly budgets (`spending_budgets` + `budget_months`) such as Groceries, Fuel, Dining out, Shopping. Ask "show me my buckets" or "show me my groceries bucket" and Grok replies with a bucket chart ([examples](docs/images/buckets/)).
 - **Expense types** - every transaction is labeled `recurring_fixed`, `one_off`, `budget_bucket`, `transfer` or `income`, and linked to the bill, one-off or bucket it belongs to.
+- **Vendors** - a store or biller (`vendors`) with the bank-description patterns that identify it, so the same place under different description strings is one vendor. Each transaction can link to a vendor. During review Grok suggests the vendor (best guess first) and writes it only after you answer, then fills in older charges with that same description. Spend by vendor is a month view. On upgrade, you choose once whether to walk existing charges or let them fill in as new ones arrive.
 - **Categories template** - a default category list (`supabase/seed_categories.sql`) you can edit.
 - **Income** - expected sources and actual deposits (`income_sources`, `income_events`); refunds are tracked but not counted as income.
 - **Transfers** - planned and actual moves between your own accounts (for example funding the spending card).
 - **Debt snowball** - `debts` + `debt_payments`; the report generator simulates snowball and avalanche payoff dates.
 - **Any transaction source** - one `transactions` table for Plaid bank/card feeds, Venmo, PayPal, CSV imports and manual entry (`source` + `external_id`).
 - **Split payments** - `transaction_allocations` splits one transaction across bills, one-offs, budget buckets and debts.
-- **Daily huddle** (formerly Daily Transaction Review) - every morning the bot pulls new transactions and asks about every one, one at a time, with clickable options and a custom typed answer (it may suggest a match and writes the category only after you pick or type); lists bills overdue or due in the next 7 days. Autopay bills are marked on autopay and are not offered for payment. Other bills with a place to pay (or an older `pay: <url>` note) can be paid with the card on file, only after your yes for that bill. The first time, Grok writes down the steps it took; later mornings it follows them. It shows the bucket chart when buckets changed and calls out any bucket over or near budget. Balances, totals and lists of bills or charges in chat use an old-style paper receipt. Quiet when there is nothing to report.
+- **Daily huddle** (formerly Daily Transaction Review) - every morning the bot pulls new transactions and asks about every one, one at a time, with clickable options and a custom typed answer (it may suggest a match, including the vendor, and writes the category and vendor only after you pick or type). One vendor answer also fills in older charges with the same description, without changing their categories. It lists bills overdue or due in the next 7 days. Autopay bills are marked on autopay and are not offered for payment. Other bills with a place to pay (or an older `pay: <url>` note) can be paid with the card on file, only after your yes for that bill. The first time, Grok writes down the steps it took; later mornings it follows them. It shows the bucket chart when buckets changed and calls out any bucket over or near budget. Balances, totals and lists of bills or charges in chat use an old-style paper receipt. Quiet when there is nothing to report.
 - **Low balance watch** - every 4 hours during the day the bot checks each checking balance against the bills due before your next deposit (plus charges you usually pay around this time of month) and alerts you if you'd come up short, go below a cushion or are negative, naming the bills, shortfall and next deposit. Autopay bills still count, because the vendor drafts them, and are labeled autopay. Quiet otherwise, no repeat alerts ([templates/low_balance_watch.sql](templates/low_balance_watch.sql)).
 - **Daily bank sync** - the bot pulls new transactions from the Finance (Plaid-based) connector and leaves every one for you to categorize, one at a time. It never categorizes a transaction on its own.
 - **Monthly dashboard and PDFs** - `templates/build_reports.py` renders an HTML dashboard, a *Monthly Budget Plan* PDF and a *Where the Money Went* PDF from one JSON snapshot. `templates/build_blank.py` prints blank fill-in-by-pencil versions.
@@ -50,7 +51,7 @@ Finance connector (Plaid) --daily--> Finance bot --SQL via Supabase connector-->
 Full walkthrough: [ONBOARDING.md](ONBOARDING.md). Short version:
 1. **Create a free Supabase account** at [supabase.com/dashboard/sign-up](https://supabase.com/dashboard/sign-up) and **create one project** (free plan: 500 MB, no automatic backups, pauses after about a week idle; check current pricing for Pro).
 2. **Connect the Supabase connector** in Grok Bot and confirm the bot can list your project.
-3. **Apply the migrations in order** (`supabase/migrations/0001` -> `0009`). Have the bot explain each one and wait for your OK before running it.
+3. **Apply the migrations in order** (`supabase/migrations/0001` -> `0010`). Have the bot explain each one and wait for your OK before running it.
 4. **Load the category template**: `supabase/seed_categories.sql` (edit first if you want).
 5. **Register your bank accounts** (required): one `accounts` row per account; then connect each one through the Finance connector and record its Plaid ids. See ONBOARDING step 5.
 6. **Seed settings**: `settings` rows `snowball` (`{"extra_per_month": 0}`) and `balances` (`{"<account id>": {"available": 0}}`).
@@ -61,6 +62,7 @@ Full walkthrough: [ONBOARDING.md](ONBOARDING.md). Short version:
 ## Daily-use prompts
 See [prompts/daily-use.md](prompts/daily-use.md). Examples:
 - "Sync my checking and review new transactions with me, one at a time."
+- "How much did I spend at each vendor this month?"
 - "What's left to pay this month?"
 - "Log a one-off: dentist $180 due the 25th. The vendor does not auto-charge it. Pay at https://example.com/pay/dental."
 - "Set up a Shopping bucket, $100 a month, from my spending card."
@@ -71,7 +73,7 @@ See [prompts/daily-use.md](prompts/daily-use.md). Examples:
 The installed version is in `VERSION`. At setup the bot records it and adds a monthly **GrokBudgetTracker update check** routine: when a new version is out it tells you what's new in plain words and asks before applying anything (migrations one at a time, only after your OK; your data is never touched). Quiet when there's nothing new. See [docs/updates.md](docs/updates.md).
 
 ## Portability
-Everything is in **your own Supabase project**: every table (accounts, transactions, bills, buckets, income, debts, categories, settings) and every file (bill photos, receipts, statements in the private `bill-documents` Storage bucket, indexed by the `documents` table). Grok holds no copy of its own. To leave Grok, or move to another tool, any time:
+Everything is in **your own Supabase project**: every table (accounts, transactions, bills, buckets, income, debts, categories, vendors, settings) and every file (bill photos, receipts, statements in the private `bill-documents` Storage bucket, indexed by the `documents` table). Grok holds no copy of its own. To leave Grok, or move to another tool, any time:
 - **Data**: `pg_dump` your project (Supabase dashboard > Database > connection string), or use the dashboard's backup/export.
 - **Files**: download the `bill-documents` bucket (Supabase dashboard Storage, or the Supabase CLI / storage API). The `documents.storage_path` column tells you which file belongs to which bill or transaction.
 The schema is plain Postgres and documented in [docs/database.md](docs/database.md).

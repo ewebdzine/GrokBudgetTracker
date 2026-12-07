@@ -1,5 +1,7 @@
 # Daily-use prompts
 - "Sync my accounts and review new transactions with me, one at a time."
+- "How much did I spend at each vendor in January?"
+- "Those grocery charges are all Example Grocery." (the bot asks once for that description, then fills in the earlier matches)
 - "What's left to pay this month, and what will be left in my bills account?"
 - "Log a one-off: <payee> $<amount> due the <day>." (attach a photo of the bill if you have one; the bot asks whether the vendor bills it automatically and where to pay)
 - "That $<amount> at <store> is a budget bucket: Groceries."

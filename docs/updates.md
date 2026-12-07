@@ -4,7 +4,7 @@ How the Finance bot checks for a newer GrokBudgetTracker and helps the user upda
 
 ## Where versions live
 - **Installed version**: recorded at install in your memory/setup notes as `GrokBudgetTracker installed version: X.Y.Z` (ONBOARDING step 9). Also kept in the `settings` row `grokbudgettracker` (`{"version": "X.Y.Z"}`) if the user has it. If neither exists, ask the user once which version they installed (or treat it as `0.0.0` and say so).
-- **Latest version**: `https://raw.githubusercontent.com/ewebdzine/GrokBudgetTracker/main/VERSION` (one semver line, e.g. `0.12.0`).
+- **Latest version**: `https://raw.githubusercontent.com/ewebdzine/GrokBudgetTracker/main/VERSION` (one semver line, e.g. `0.13.0`).
 - **What changed**: `https://raw.githubusercontent.com/ewebdzine/GrokBudgetTracker/main/CHANGELOG.md`, one `## X.Y.Z - date` heading per release.
 
 ## Check
@@ -27,6 +27,16 @@ Send one short message in plain words:
 2. **Templates, prompts and docs**: re-pull them from `raw.githubusercontent.com/ewebdzine/GrokBudgetTracker/main/...`. Keep the user's own files: never overwrite `templates/config.json`, their routine times, or anything they customized; if a template they edited changed upstream, show the difference and ask.
 3. **Routines and setup prompt**: if the release changes a routine prompt or the setup rules, show the new text and update only after OK.
 4. **Record**: update the installed version in memory (and the `settings` row if used) to the new version, then confirm in one line what changed.
+
+## Upgrading to 0.13.0 (Vendors)
+- New migration `supabase/migrations/0010_vendors.sql`. Explain it in plain language, show it, and apply it only after the user says OK. It adds a `vendors` table (display name, optional default category, website, notes, active), `vendor_patterns` for the bank descriptions that identify a vendor, and an optional `vendor_id` on `transactions`, `bill_templates` and `one_off_bills`. It can create vendors from existing bill `payee_hint` values and one-off payees only where that is unambiguous. It does not assign a vendor on everyday bank transactions, and it does not change categories, notes, payee or `payee_hint`.
+- Mention this in the update message, before anything is applied: after that migration they will be asked once how to fill vendors on charges that already have none. Do not ask the choice until 0010 has been applied.
+- After 0010 succeeds, if `select * from vendor_review_groups` returns rows and `settings` has no `vendors_backfill` key, ask once with clickable options `Backfill now` and `Let it self-heal`. If the view is empty, skip the question.
+  - **Backfill now**: walk that view (most frequent, then most spend). One question per description, best-guess vendor first, close vendors as options, a typed name, and `No vendor`. One answer assigns that vendor to every past transaction with the same normalized description and no vendor (`assign_vendor_for_description`), or records `No vendor`. Categories stay as they are. They can stop anytime; set `status` to `paused` and leave the rest for later. When the view is empty, set `status` to `done`.
+  - **Let it self-heal**: save `mode` `self_heal` and `status` `done`. Do not walk history. As new transactions are reviewed, the vendor question and the look-back fill older matches with the same description.
+- Save the answer in `settings` key `vendors_backfill` (`mode`, `status`, `asked_at`, `updated_at`, `groups_answered`, `transactions_filled`). Do not ask the choice again. A paused walk resumes only when they ask. The shape and the rules are in docs/workflows.md (Vendors) and docs/database.md (`settings`).
+- After OK, replace the Daily huddle prompt and the Finance bot setup rules from docs/routines.md and prompts/finance-bot-setup.md. The huddle suggests a vendor once per description and runs the look-back. It does not start the history walk.
+- Dashboard, calendar and PDF pages stay as they are. `dashboard_snapshot` includes vendor names and `vendor_spend` for a chat receipt when they ask what they spent by vendor.
 
 ## Upgrading to 0.12.0 (Autopay and payment instructions)
 - New migration `supabase/migrations/0009_bill_autopay_and_payment_instructions.sql`. Explain it in plain language, show it, and apply it only after the user says OK. It adds `autopay`, `payment_url` and `payment_instructions` to `bill_templates` and `one_off_bills`. It does not change or delete notes. It copies a legacy `pay: <url>` line into `payment_url` only when the line is a single clean http(s) URL, and for a recurring bill only when every month that has one agrees. Other notes stay put; the huddle still reads them when `payment_url` is empty.
