@@ -266,6 +266,64 @@ create index if not exists christmas_person_budgets_bucket_idx
 alter table public.christmas_person_budgets enable row level security;
 revoke all on public.christmas_person_budgets from anon, authenticated;
 
+-- Who they are buying for this Christmas, even when that person has no sub-budget.
+-- A sub-budget row is optional and still lives in christmas_person_budgets.
+create table if not exists public.christmas_bucket_people (
+  person_id text not null references public.people(id) on update cascade on delete restrict,
+  season_year integer not null,
+  bucket_id text not null references public.spending_budgets(id) on update cascade on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (person_id, season_year, bucket_id)
+);
+
+comment on table public.christmas_bucket_people is
+  'People the user is buying for in one Christmas season. Membership only. A sub-budget, when they set one, is christmas_person_budgets and is not required.';
+comment on column public.christmas_bucket_people.person_id is
+  'Person on this year''s Christmas list.';
+comment on column public.christmas_bucket_people.season_year is
+  'Calendar year of that Christmas season.';
+comment on column public.christmas_bucket_people.bucket_id is
+  'The Christmas spending bucket this list belongs to.';
+comment on column public.christmas_bucket_people.created_at is
+  'When they were added to the list.';
+
+create index if not exists christmas_bucket_people_bucket_idx
+  on public.christmas_bucket_people (bucket_id, season_year);
+
+alter table public.christmas_bucket_people enable row level security;
+revoke all on public.christmas_bucket_people from anon, authenticated;
+
+-- True when a bank description or vendor name looks like a store where gifts are bought:
+-- Amazon, Walmart, Target, other department stores, online retailers, gift shops.
+-- A suggestion only. The bot asks. It does not categorize the charge.
+create or replace function public.looks_like_shopping(p_description text, p_vendor_name text default null)
+returns boolean
+language sql
+immutable
+security invoker
+set search_path = ''
+as $$
+  select exists (
+    select 1
+    from unnest(array[
+      'amazon', 'amzn', 'walmart', 'wal mart', 'target',
+      'ebay', 'etsy', 'costco', 'kohl', 'macys', 'macy',
+      'nordstrom', 'best buy', 'bestbuy',
+      'department store', 'gift shop', 'giftshop',
+      'homegoods', 'tj maxx', 'tjmaxx', 'marshalls'
+    ]) as kw(word)
+    where replace(replace(
+            coalesce(public.vendor_description_key(concat_ws(' ', p_description, p_vendor_name)), ''),
+            '.', ' '), '/', ' ')
+          ~ ('(^| )' || kw.word || '( |$)')
+  )
+$$;
+
+comment on function public.looks_like_shopping(text, text) is
+  'True when the description or vendor name looks like a shopping merchant (Amazon, Walmart, Target, department stores, online retailers, gift shops). The Daily huddle uses this only to decide whether to ask if the charge belongs in the Christmas bucket. It does not write a category.';
+
+revoke all on function public.looks_like_shopping(text, text) from public, anon, authenticated;
+
 -- Checked at commit, so several inserts in one transaction can add up together.
 -- An autocommit insert of a single part that is not the whole amount is rejected.
 create or replace function public.enforce_transaction_people_sum()
@@ -1097,6 +1155,10 @@ begin
     end if;
   end if;
 
+  insert into public.christmas_bucket_people (person_id, season_year, bucket_id)
+  values (v_person, v_year, v_bucket)
+  on conflict (person_id, season_year, bucket_id) do nothing;
+
   if coalesce(p_clear, false) or p_amount is null then
     delete from public.christmas_person_budgets
     where person_id = v_person and season_year = v_year and bucket_id = v_bucket;
@@ -1137,7 +1199,129 @@ end;
 $$;
 
 comment on function public.set_christmas_person_budget(date, numeric, text, text, text, boolean) is
-  'Set one person''s Christmas sub-budget for the season year of p_on. Does not change the Christmas total or budget_months.planned. Saves the row even when the sub-budgets add up to more than the total, and returns over_total plus a warning. Pass p_clear or a null amount to remove that person''s sub-budget.';
+  'Set one person''s Christmas sub-budget for the season year of p_on. Also puts them on christmas_bucket_people. Does not change the Christmas total or budget_months.planned. Saves the row even when the sub-budgets add up to more than the total, and returns over_total plus a warning. Pass p_clear or a null amount to remove that person''s sub-budget. They stay on the Christmas list.';
+
+-- Add someone they are buying for. p_amount null means no sub-budget.
+-- A positive amount also saves the sub-budget. Does not change the Christmas total.
+create or replace function public.save_christmas_bucket_person(
+  p_on date,
+  p_name text default null,
+  p_person_id text default null,
+  p_relationship text default null,
+  p_amount numeric default null
+)
+returns jsonb
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+declare
+  v_year integer;
+  v_bucket text;
+  v_person text;
+  v_name text;
+  v_rel text;
+  v_slug text;
+  v_n integer;
+  v_status jsonb;
+begin
+  if p_on is null then
+    raise exception 'christmas_date_required';
+  end if;
+  if p_amount is not null and p_amount <= 0 then
+    raise exception 'amount_must_be_positive';
+  end if;
+
+  select cs.season_year into v_year from public.christmas_season(p_on) cs;
+  select c.bucket_id into v_bucket from public.season_christmas_ids() c;
+  if not exists (select 1 from public.spending_budgets b where b.id = v_bucket) then
+    raise exception 'christmas_bucket_missing';
+  end if;
+
+  v_person := nullif(btrim(coalesce(p_person_id, '')), '');
+  if v_person is not null then
+    if not exists (select 1 from public.people p where p.id = v_person) then
+      raise exception 'person_not_found';
+    end if;
+  else
+    v_name := btrim(coalesce(p_name, ''));
+    if v_name = '' then
+      raise exception 'person_name_required';
+    end if;
+    select p.id into v_person from public.people p where lower(p.name) = lower(v_name);
+    if v_person is null then
+      v_rel := nullif(btrim(coalesce(p_relationship, '')), '');
+      v_slug := coalesce(public.person_slug(v_name), 'person');
+      v_person := v_slug;
+      v_n := 2;
+      while exists (select 1 from public.people p where p.id = v_person) loop
+        v_person := v_slug || '-' || v_n::text;
+        v_n := v_n + 1;
+      end loop;
+      insert into public.people (id, name, relationship)
+      values (v_person, v_name, v_rel);
+    end if;
+  end if;
+
+  insert into public.christmas_bucket_people (person_id, season_year, bucket_id)
+  values (v_person, v_year, v_bucket)
+  on conflict (person_id, season_year, bucket_id) do nothing;
+
+  if p_amount is not null then
+    v_status := public.set_christmas_person_budget(p_on, p_amount, v_person, null, null, false);
+  else
+    v_status := public.christmas_budget_status(v_year, v_person);
+  end if;
+
+  return v_status || jsonb_build_object('ok', true, 'on_christmas_list', true);
+end;
+$$;
+
+comment on function public.save_christmas_bucket_person(date, text, text, text, numeric) is
+  'Put a person on this year''s Christmas list. p_amount null saves them with no sub-budget. A positive amount also sets the sub-budget and does not change the Christmas total.';
+
+-- Clickable names for the Christmas who-for question. Active people on this
+-- year's list, by name. Add another person is not a row. The bot puts that
+-- option last itself.
+create or replace function public.list_christmas_bucket_people(p_year integer)
+returns table (
+  person_id text,
+  person_name text,
+  relationship text,
+  budget numeric,
+  spent numeric,
+  remaining numeric,
+  has_budget boolean
+)
+language sql
+stable
+security invoker
+set search_path = ''
+as $$
+  select
+    p.id,
+    p.name,
+    p.relationship,
+    b.amount,
+    coalesce(s.spend, 0)::numeric(12,2),
+    case when b.amount is null then null else (b.amount - coalesce(s.net, 0))::numeric(12,2) end,
+    b.amount is not null
+  from public.christmas_bucket_people m
+  join public.people p on p.id = m.person_id
+  left join public.christmas_person_budgets b
+    on b.person_id = m.person_id and b.season_year = m.season_year and b.bucket_id = m.bucket_id
+  left join public.christmas_spend_by_person s
+    on s.person_id = m.person_id and s.season_year = m.season_year
+  where m.season_year = p_year
+    and p.active
+  order by p.name
+$$;
+
+comment on function public.list_christmas_bucket_people(integer) is
+  'Active people on the Christmas list for a season year, in name order, with sub-budget and spent when they have them. The who-for question lists these first. Add another person stays last and is not returned here.';
+
+revoke all on function public.save_christmas_bucket_person(date, text, text, text, numeric) from public, anon, authenticated;
+revoke all on function public.list_christmas_bucket_people(integer) from public, anon, authenticated;
 
 -- Remember that the sub-budget offer was asked, skipped, or finished, so the
 -- huddle does not ask again that season. Does not change the total or the rows.

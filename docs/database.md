@@ -54,6 +54,8 @@ erDiagram
   transactions ||--o{ transaction_people : "transaction_id"
   people ||--o{ christmas_person_budgets : "person_id"
   spending_budgets ||--o{ christmas_person_budgets : "bucket_id"
+  people ||--o{ christmas_bucket_people : "person_id"
+  spending_budgets ||--o{ christmas_bucket_people : "bucket_id"
 ```
 
 ## Tables
@@ -167,7 +169,10 @@ These rows do not change `budget_months.spent`. Bucket totals still come from `m
 ### christmas_person_budgets (0011)
 Optional amount for one person inside the Christmas bucket for one season year. Primary key `(person_id, season_year, bucket_id)`. `amount` is positive. The row is a slice of that year's Christmas total (`settings.seasons.christmas.<year>.amount`, otherwise December `budget_months.planned`). Saving a row does not change that total. There is no check that the slices fit inside the total. If they add up to more, `christmas_budget_status` sets `over_total` and the bot warns. The total stays put.
 
-A person with no row has no sub-budget. Christmas spending assigned to them through `transaction_people` still counts toward the season total, and so does a Christmas charge with no person rows. A person's own `spent` is only their `transaction_people` portions on Christmas charges. `remaining` is `amount - net` when they have a sub-budget, and null when they do not.
+### christmas_bucket_people (0011)
+Who they are buying for this season, even with no sub-budget. Primary key `(person_id, season_year, bucket_id)`. `save_christmas_bucket_person` adds them. `set_christmas_person_budget` adds them too. `list_christmas_bucket_people(year)` is the clickable list for the who-for question, in name order. "Add another person" is not a row. The bot puts that option last.
+
+A person with no sub-budget row has no amount. Christmas spending assigned to them through `transaction_people` still counts toward the season total, and so does a Christmas charge with no person rows. A person's own `spent` is only their `transaction_people` portions on Christmas charges. `remaining` is `amount - net` when they have a sub-budget, and null when they do not.
 
 ### documents (0008) - bill photos, receipts, statements
 Metadata for files stored in the private Storage bucket `bill-documents` (same Supabase project).
@@ -298,6 +303,9 @@ Key/value JSON: `snowball` -> `{"extra_per_month": 200}`; `balances` -> `{"<acco
 - **christmas_year_total(year) returns numeric** (0011): the season total. Person sub-budgets are not included.
 - **christmas_budget_status(year, person_id default null) returns jsonb** (0011): `planned`, `spent`, `remaining` for the total, plus `sub_budgets`, `unassigned` (total minus sub-budgets, negative when they are over), and `over_total`. When `person_id` is set, `person` has that person's `budget`, `spent`, and `remaining` (`remaining` null when `has_budget` is false).
 - **set_christmas_person_budget(on_date, amount, person_id, name, relationship, clear) returns jsonb** (0011): upsert one sub-budget for the season year of `on_date`. Does not change the total. Returns `warning` when `over_total` is true, and still saves. `p_clear` or a null amount removes that person's row.
+- **save_christmas_bucket_person(on_date, name, person_id, relationship, amount) returns jsonb** (0011): put someone on this year's Christmas list. A null amount saves them with no sub-budget. A positive amount also sets the sub-budget and does not change the total.
+- **list_christmas_bucket_people(year)** (0011): active people on that list, name order, with budget, spent, and remaining.
+- **looks_like_shopping(description, vendor_name) returns boolean** (0011): true for Amazon, Walmart, Target, department stores, online retailers, and gift shops. The huddle uses it only to choose the Christmas question. It writes nothing.
 - **note_christmas_sub_budgets(on_date, status) returns jsonb** (0011): set `sub_budgets` on that year to `offered`, `declined`, or `done`.
 - **christmas_sub_budgets_due(on_date) returns boolean** (0011): true when that year has an accepted total and `sub_budgets` is not yet offered, declined, or done.
 - **enforce_transaction_people_sum()** (0011): deferred trigger function behind the sum rule.
