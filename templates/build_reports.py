@@ -109,7 +109,29 @@ for e in S['income_events']:
     if e['kind']!='income':
         lab={'one_off_income':'One-off income','transfer_in':'Transfer in','refund':'Refund (not income)'}[e['kind']]
         inc_rows+=f'<div class="row extra"><div class="ck on">+</div><div class="nm">{E(e["notes"])}<div class="sub">{lab}</div></div>{chip(D(e["received_date"]).strftime("%-m/%-d"),"ok" if e["kind"]!="refund" else "warn")}<div class="amt">{m(e["amount"],True)}</div></div>'
-bud_rows=''.join(f'<div class="brow"><div class="bn">{E(b["name"])}</div><div class="bar"><i style="width:{min(100,100*b["spent"]/b["planned"]):.0f}%"></i></div><div class="mono">{m(b["spent"])} of {m(b["planned"])}</div></div>' for b in bud)
+bud_rows=''.join(f'<div class="brow"><div class="bn">{E(b["name"])}</div><div class="bar"><i style="width:{0 if not b["planned"] else min(100,100*b["spent"]/b["planned"]):.0f}%"></i></div><div class="mono">{m(b["spent"])} of {m(b["planned"])}</div></div>' for b in bud)
+xmas=S.get('christmas_by_person') or []
+xmas_html=''
+if xmas:
+    def xsub(r):
+        rel=r.get('relationship') or ''
+        if r.get('budget') is None:
+            bit='no sub-budget'
+        else:
+            bit=f'{m(r.get("budget"), True)} budget · {m(r.get("remaining"), True)} left'
+        return (rel+' · ' if rel else '')+bit
+    xrows=''.join(f'<div class="row"><div class="nm">{E(r.get("name") or "")}<div class="sub">{E(xsub(r))}</div></div><div class="amt">{m(r.get("spend") or 0, True)}</div></div>' for r in xmas)
+    cb=S.get('christmas_budget') or {}
+    xyear=(cb.get('season_year') if cb else None) or xmas[0].get('season_year') or ''
+    if cb.get('planned') is not None:
+        note=f'Total {m(cb.get("planned"), True)} · spent {m(cb.get("spent") or 0, True)} · {m(cb.get("remaining") or 0, True)} left'
+        if cb.get('over_total'):
+            note+=' · sub-budgets are over the total'
+        elif cb.get('unassigned') is not None:
+            note+=f' · {m(cb.get("unassigned"), True)} of the total not given to a person'
+    else:
+        note=f'{m(sum((r.get("spend") or 0) for r in xmas), True)} across {len(xmas)} {"person" if len(xmas)==1 else "people"}'
+    xmas_html=f'<div class="sec"><div class="sh"><div><h2>Christmas by person</h2><div class="mut">Season {xyear} · amounts sit inside the Christmas total</div></div></div>{xrows}<div class="note">{note}</div></div>'
 tx_rows=''.join(f'<tr class="{"pend" if t[3] else ""}"><td class="mono">{D(t[0]).strftime("%-m/%-d")}</td><td>{E(t[5])}{" <span class=tag>PENDING</span>" if t[3] else ""}</td><td class="mut">{E(t[2] and "✓ "+t[2] or (t[4] or ""))}</td><td class="mono {"pos" if t[1]>0 else ""}">{m(t[1],True)}</td></tr>' for t in S['transactions'])
 # SVG chart
 ser=SB['series']; W,H=520,120; mx=max(ser)
@@ -155,6 +177,7 @@ H=f'''<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" con
 <div class="sec"><div class="sh"><div><h2>Bills</h2><div class="mut">{m(bills_left,True)} left across {len(fixed_left)+len(oo_left)} bills · <span style="color:#b3402f">{len([o for o in oo_left if o.get("carried_over_from")])} carried over</span></div></div><div class="r seg"><span>Calendar</span><b>By week</b><span>By date</span></div></div>{weeks_html}
 <div class="note">Paid amounts are shown where they differ from plan. Items marked unverified have not been confirmed against a bill or bank charge.</div></div>
 <div class="sec"><div class="sh"><div><h2>Spending</h2><div class="mut">{E(CFG["spending_account_label"])} · {m(spend_plan)} planned, {m(xfer["amount"]) if xfer else "$0"} moved</div></div></div>{bud_rows}</div>
+{xmas_html}
 <div class="sec"><div class="sh"><div><h2>Transactions</h2><div class="mut">{E(CFG["bills_account_label"])} · {len(S["transactions"])} this month · ✓ = matched to a bill</div></div></div><table>{tx_rows}</table></div>
 <div class="sec"><div class="sh"><div><h2>Debt snowball</h2><div class="mut">{m(owed)} outstanding across {len(debts)} accounts</div></div><div class="r" style="display:flex;gap:8px;align-items:center"><div class="seg"><b>Snowball</b><span>Avalanche</span></div><span class="mut sm">Extra / mo <b class="mono">{S["snowball"]["extra_per_month"]}</b></span></div></div>
 <div class="sbg"><div class="box"><div class="card l" style="all:unset;font:600 10px Menlo;letter-spacing:1.2px;color:#8a918d">MONTHS TO DEBT-FREE</div><div class="huge">{SB["months"]}</div><b class="mono">{debt_free.strftime("%b %Y")}</b><div class="mut sm" style="margin-top:8px">{m(SB["interest"],True)} of interest along the way · {m(SB["total_pay"])} a month total. Avalanche: {AV["months"]} months, {m(AV["interest"],True)} interest.</div></div>
@@ -300,6 +323,18 @@ st.append(Paragraph('2. One-off bills',H2))
 st.append(KeepTogether(table(['Bill','Due','Amount','Paid'],ob,[4.3,0.7,1.1,0.9],right=(2,),center=(1,3))))
 st.append(Paragraph('3. Spending budget',H2))
 st.append(KeepTogether(table(['Category','Budget','Actual'],sbody,[3.6,1.6,1.8],right=(1,2))))
+if S.get('christmas_by_person'):
+    def xcell(r, key):
+        if r.get('budget') is None and key in ('budget','remaining'): return '—'
+        return m(r.get(key) or 0, True)
+    xb=[[r.get('name') or '', r.get('relationship') or '', xcell(r,'budget'), m(r.get('spend') or 0, True), xcell(r,'remaining')] for r in S['christmas_by_person']]
+    cb=S.get('christmas_budget') or {}
+    if cb.get('planned') is not None:
+        xb.append(['Christmas total','', '', m(cb.get('spent') or 0, True), m(cb.get('remaining') or 0, True)])
+    cap='Each sub-budget sits inside the Christmas total. A dash means that person has no sub-budget. Their spending still counts toward the total.'
+    if cb.get('over_total'):
+        cap+=' Sub-budgets add up to more than the total. The total is unchanged.'
+    st.append(KeepTogether([Paragraph('Christmas by person',H2),Paragraph(cap,N),table(['Person','Relationship','Budget','Spent','Left'],xb,[2.2,1.5,1.1,1.1,1.1],right=(2,3,4))]))
 cat=defaultdict(float)
 for t in posted:
     if t[1]<0 and not t[2] and t not in own and t not in card_pay: cat[(t[4] or 'Uncategorized').split(' (')[0]]+=-t[1]

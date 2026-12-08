@@ -1,4 +1,4 @@
--- FAKE sample data for trying the tracker. Run after all migrations (0001-0010). Every name/amount is invented.
+-- FAKE sample data for trying the tracker. Run after all migrations (0001-0011). Every name/amount is invented.
 insert into public.accounts (id,name,nickname,institution,account_type,last4,mask,kind,owner_name,funding_role) values
  ('chk-bills','Bills checking','Bills checking','Example Community Bank','checking','1111','1111','checking','Alex Sample','bills'),
  ('card-spend','Spending debit card','Spending card','Example Fintech','checking','2222','2222','checking','Alex Sample','spending'),
@@ -94,3 +94,42 @@ insert into public.documents (storage_path,file_name,mime_type,size_bytes,sha256
  from public.transactions where external_id='sample-5';
 insert into public.documents (storage_path,file_name,mime_type,size_bytes,sha256,doc_type,notes) values
  ('2026/01/00000000-0000-4000-8000-000000000003-january-statement.pdf','january-statement.pdf','application/pdf',412000,repeat('c',64),'statement','Sample statement, not linked');
+
+-- Made-up people. Jordan is a single-person assignment on the cafe charge (any
+-- transaction can have a person). The $500 marketplace charge is a Christmas
+-- split: $200 + $150 + $150. The Christmas total is $800 on December 2025.
+-- Riley and Avery each have a $200 sub-budget inside that $800. Jordan does not.
+-- 200 + 200 does not raise the total. $400 of the total is not given to a person.
+insert into public.people (id, name, relationship, notes) values
+ ('jordan-sample','Jordan Sample','partner','Made-up sample person'),
+ ('riley-sample','Riley Sample','child','Made-up sample person'),
+ ('avery-sample','Avery Sample','child','Made-up sample person');
+insert into public.vendors (id, name, website) values
+ ('example-marketplace','Example Marketplace','https://example.com/marketplace');
+insert into public.vendor_patterns (vendor_id, pattern, match_kind) values
+ ('example-marketplace', public.vendor_description_key('EXAMPLE MARKETPLACE'), 'exact');
+insert into public.spending_budgets (id, name, monthly_amount, funded_by, sort, category_id) values
+ ('christmas','Christmas',0,'card-spend',5,'christmas');
+insert into public.budget_months (budget_id, month, planned, spent) values
+ ('christmas','2025-12-01',800,500);
+insert into public.transactions (plaid_id, external_id, account_id, date, amount, description, category, category_id, expense_type, matched_budget, bank_status, review_status, vendor_id) values
+ ('sample-10','sample-10','card-spend','2025-12-10',-500,'EXAMPLE MARKETPLACE','Christmas','christmas','budget_bucket','christmas','posted','categorized','example-marketplace');
+select public.set_transaction_people(
+  (select id from public.transactions where external_id = 'sample-5'),
+  '[{"person_id":"jordan-sample","amount":22.50}]'::jsonb);
+select public.set_transaction_people(
+  (select id from public.transactions where external_id = 'sample-10'),
+  '[{"person_id":"riley-sample","amount":200},{"person_id":"avery-sample","amount":150},{"person_id":"jordan-sample","amount":150}]'::jsonb);
+insert into public.settings (key, value) values (
+ 'seasons',
+ '{"christmas":{"2025":{"answer":"accepted","asked_at":"2025-11-28T15:00:00Z","amount":800,"bucket_id":"christmas","category_id":"christmas","budget_month":"2025-12-01","sub_budgets":"done"}}}'::jsonb
+);
+select public.set_christmas_person_budget(date '2025-12-01', 200, 'riley-sample');
+select public.set_christmas_person_budget(date '2025-12-01', 200, 'avery-sample');
+-- Jordan is on the Christmas list with no sub-budget. The Amazon charge is still
+-- uncategorized, so a huddle during that season would ask about Christmas first.
+-- Next year's offer reads these 2025 rows and, if they keep them, copies them
+-- into 2026. The copy does not change these rows.
+select public.save_christmas_bucket_person(date '2025-12-01', null, 'jordan-sample');
+insert into public.transactions (plaid_id, external_id, account_id, date, amount, description, bank_status, review_status) values
+ ('sample-11','sample-11','card-spend','2025-12-16',-86.40,'AMAZON MARKETPLACE','posted','needs_review');

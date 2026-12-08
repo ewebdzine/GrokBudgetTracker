@@ -34,6 +34,9 @@ const DATA = {
     { order: 3, name: "Auto loan", apr: 6.9, min: 320, balance: 11000, clears: "Jun 2028" },
   ],
   snowball: { extra: 200, months: 29, debtFree: "Jun 2028", interest: 2061.15 },
+  // November and December only. budget and remaining are null when that person has no sub-budget.
+  christmasByPerson: [] as { name: string; relationship?: string; spent: number; budget?: number | null; remaining?: number | null }[],
+  christmasBudget: null as null | { planned: number; spent: number; remaining: number; unassigned?: number; over_total?: boolean },
 };
 
 const money = (n: number) => (n < 0 ? "-" : "") + "$" + Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 });
@@ -178,6 +181,34 @@ export default function BudgetDashboard() {
           />
         </Section>
       </Grid>
+
+      {DATA.christmasByPerson.length > 0 && (
+        <Section
+          heading="Christmas by person"
+          caption={
+            DATA.christmasBudget
+              ? `${money(DATA.christmasBudget.spent)} spent of ${money(DATA.christmasBudget.planned)} · ${money(DATA.christmasBudget.remaining)} left in the total${DATA.christmasBudget.over_total ? " · sub-budgets are over the total" : ""}`
+              : `${DATA.month} · inside the Christmas total`
+          }
+        >
+          <Table
+            columns={["Person", "Relationship", "Budget", "Spent", "Left"]}
+            align={["start", "start", "end", "end", "end"]}
+            rows={DATA.christmasByPerson.map((p) => [
+              p.name,
+              p.relationship || "",
+              p.budget == null ? "—" : money(p.budget),
+              money(p.spent),
+              p.remaining == null ? "—" : money(p.remaining),
+            ])}
+          />
+          <Text>
+            {DATA.christmasBudget
+              ? `Person amounts sit inside the ${money(DATA.christmasBudget.planned)} Christmas total. ${money(DATA.christmasBudget.unassigned ?? 0)} of that total is not given to anyone. A dash means no sub-budget. That spending still counts toward the total.`
+              : "Person amounts sit inside the Christmas total. A dash means no sub-budget. That spending still counts toward the total."}
+          </Text>
+        </Section>
+      )}
 
       <Callout tone="info" lead="Printable version">
         <Text>Ask Grok for this month's PDFs (Monthly Budget Plan and Where the Money Went) to print or file.</Text>

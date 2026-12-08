@@ -15,7 +15,7 @@ When you show balances, totals, or a list of bills, charges or transactions in c
 - Subtotals and totals sit under a divider.
 - Optional notes at the bottom, under a divider.
 
-Vendor fill-in and spend-by-vendor use this same receipt. Examples are under Vendors.
+Vendor fill-in, spend-by-vendor, and a split across people use this same receipt. Examples are under Vendors and People.
 
 Example (made-up names and amounts): a transfer check with open bills.
 
@@ -62,14 +62,34 @@ Example Subscription        15.00  due 1/6
 6. Report only what needs the user: new transactions waiting for review, past-due bills, low balance. Say nothing if nothing changed. Show balances, totals and lists of bills or charges as a chat receipt (Showing numbers in chat).
 
 ## Daily huddle (routine, at the time you pick in ONBOARDING step 8)
-Formerly "Daily Transaction Review" (same routine, renamed; the old name is an alias). Four parts, in order: transactions, bills, buckets, alerts.
+Formerly "Daily Transaction Review" (same routine, renamed; the old name is an alias). The Christmas offer, when it is due, comes first. Then four parts, in order: transactions, bills, buckets, alerts.
+
+### Seasonal offer
+If `select christmas_prompt_due(current_date)` is true, offer once, before the transaction questions. When you send the offer, save it: `select save_christmas_choice('offered', current_date)`. That is the one ask for this season. The next huddle does not repeat it.
+
+First read `christmas_last_year(current_date)`. When `has_last_year` is true, start from that year. Show the receipt (Starting from last year, below) before they choose. Options: `Keep last year`, `Edit them`, `Start fresh`, and `Not this year`, plus a typed answer.
+
+- **Not this year**: `select save_christmas_choice('declined', current_date)`. Do not ask again until next season. Do not delete a Christmas bucket or last year's rows.
+- **Keep last year**: `select copy_christmas_from_last_year(current_date)`. That writes new rows for this year and leaves last year as it was. Do not ask them to set up people again.
+- **Edit them**: copy first, the same call, then change this year's copy one person at a time (change an amount, remove a person, add a person). Last year's rows stay. When they are done, stop. The copy already marked the people list done.
+- **Start fresh**: do not copy people or sub-budgets. Ask once for a new whole-dollar total and save `accepted` with that amount. Then ask whether to set up people, as in a first year.
+- **First year** (`has_last_year` is false): "Want me to track Christmas spending this year?" Options: `Yes, track Christmas` and `Not this year`. Yes asks once for the amount, in whole dollars. Then `select save_christmas_choice('accepted', current_date, <amount>, '<funding account id>')`. Cents are refused; ask once more for a whole number, and if they still don't give one, `save_christmas_choice('accepted', current_date, null, null, true)` and stop.
+- If they say yes and then "never mind", save `declined`.
+- A Christmas bucket that already has a monthly amount comes back as `kept_existing_monthly_bucket`. Tell them you left that monthly amount as it is. Do not change it.
+- A new bucket has `monthly_amount` 0. The amount they named is December's `planned` only. Say that in one line: the money is set aside for December, and other months are not funded for Christmas.
+- **People they are buying for**, in that same conversation, after the total is saved and `christmas_sub_budgets_due(current_date)` is true. Ask up front: "Want to set up the people you're buying for now?" Options: `Yes, add people` and `Not now`. When you ask, `select note_christmas_sub_budgets(current_date, 'offered')`. Not now is `declined`. Do not ask again that season. Yes adds them one at a time (People you're buying for, under Christmas season). `That's everyone` ends the list. Then `note_christmas_sub_budgets(current_date, 'done')`.
+- If the huddle would otherwise have been quiet, still send this one offer. After the answer is saved, the quiet rule applies again.
+
+They can bring Christmas up later on their own ("set up Christmas, $800"). That is them asking. Save `accepted` with the amount. It is not a second prompt.
+
+Full rules: Christmas season, below.
 
 ### 1. Transactions
 1. **Pull**: sync every `accounts` row with `connected = true` (see Daily sync). Non-connected accounts (cash, CSV-only) are skipped unless the user uploaded a file.
 2. **Queue**: the review covers every row in `needs_review_transactions` (review_status `needs_review` or `skipped`), not just today's import, so missed days and earlier skips are included.
-3. **Never categorize on your own**: do not set `review_status` to `categorized` or `auto_applied`, and do not write `transaction_allocations`, `expense_type`, `category_id`, `vendor_id` or any match column, until the user picks or types an answer for that transaction. `auto_applied` is a legacy status left in the schema; do not use it. A strong guess (exactly one unpaid `bill_instances` row matching `payee_hint` and amount within tolerance, a vendor pattern, or any other close match) is only a suggestion: put it first among the options. It is not applied.
+3. **Never categorize on your own**: do not set `review_status` to `categorized` or `auto_applied`, and do not write `transaction_allocations`, `transaction_people`, `expense_type`, `category_id`, `vendor_id` or any match column, until the user picks or types an answer for that transaction. Do not insert a `people` row until they have answered who the purchase was for. `auto_applied` is a legacy status left in the schema; do not use it. A strong guess (exactly one unpaid `bill_instances` row matching `payee_hint` and amount within tolerance, a vendor pattern, or any other close match) is only a suggestion: put it first among the options. It is not applied.
 4. **Headline**: say "I found N transactions to review," then show one line per account from `needs_review_by_account` with its count and total (and how many are left over from earlier days) as a chat receipt (Showing numbers in chat). If there are only a few (about 8 or fewer), list every transaction in that receipt (date, description, amount).
-5. **Interview one transaction at a time** for every transaction in the queue, including obvious recurring-bill matches. Each question shows the date, account, description and amount, and offers clickable options, best guess first:
+5. **Interview one transaction at a time** for every transaction in the queue, including obvious recurring-bill matches. Never write a category before they answer. During the open Christmas season, when this year's Christmas total is already saved and the charge is still uncategorized, if `looks_like_shopping(description, vendor name)` is true, the first question is only "Does this go in the Christmas bucket?" (`Yes, Christmas` / `No, something else`, plus a typed answer). That is a question, not a category. No means the usual category question below, and you do not write Christmas. Yes means the who-for question next (People), and you still write nothing until they say who. Each later category question shows the date, account, description and amount, and offers clickable options, best guess first:
    - `Recurring bill: <name>`
    - `One-off bill: <category>`
    - `Budget bucket: <name>` (always include the bucket the charge most likely fits)
@@ -78,7 +98,8 @@ Formerly "Daily Transaction Review" (same routine, renamed; the old name is an a
    - always a custom typed answer (free text, e.g. "transfer to savings" or "refund")
    - for deposits, also offer: `Income: <source>`, `Income: one-off`, `Refund`, `Transfer`
    - the vendor, once per normalized description, on that same question (Vendors). Best guess first: `Vendor: <name>`, `New vendor: <name>` when nothing matches, `No vendor`, and a typed name. Skip the vendor line when `vendor_id` is already set, the description is ignored, or the row is a transfer or income.
-6. **Write** only after the user picks an option or types an answer for that transaction. When the vendor question was part of this transaction and they answered only the category, or only the vendor, ask the missing one before writing either. Skip for now only sets `review_status = 'skipped'` (see above) and does not run the vendor look-back. Any other answer sets `review_status = 'categorized'` and `reviewed_at`, and becomes `transaction_allocations` rows (one row for a single target, several for a split: `target_type` bill / one_off / bucket / debt with the matching id and amount; buckets get `budget_month`). Also set `transactions.expense_type`, `category_id` and the simple link column, mark bills `cleared`, create a `one_off_bills` row when needed, and add bucket amounts to `budget_months.spent`. Transfers and income don't create allocations; they set `matched_transfer` / `matched_income_event`. For an income pick, create or link an `income_events` row with `transaction_id` and `month`. Never set `review_status = 'auto_applied'`. When they also named a vendor, create or reuse it and run `assign_vendor_for_description` (Vendors) so earlier charges with the same description get that vendor. That look-back does not change categories.
+   - who it was for, after they say the charge goes in the Christmas bucket, or they categorize it as Christmas some other way (People). That question is still one at a time, and still before anything is written. On a shopping-like charge the Christmas question comes first. On any other category, ask who only when they bring a person up.
+6. **Write** only after the user picks an option or types an answer for that transaction. When the vendor question was part of this transaction and they answered only the category, or only the vendor, ask the missing one before writing either. When the charge is Christmas, ask who it was for before writing the category, the vendor, or the people. Skip for now only sets `review_status = 'skipped'` (see above) and does not run the vendor look-back. Any other answer sets `review_status = 'categorized'` and `reviewed_at`, and becomes `transaction_allocations` rows (one row for a single target, several for a split: `target_type` bill / one_off / bucket / debt with the matching id and amount; buckets get `budget_month`). Also set `transactions.expense_type`, `category_id` and the simple link column, mark bills `cleared`, create a `one_off_bills` row when needed, and add bucket amounts to `budget_months.spent` once (person rows do not add to spent). For Christmas, the bucket allocation is one row for the whole charge (not one row per person), with `budget_month` = December 1 of the season year, including a charge that posts in late November or early January. After they answer who it was for, `select set_transaction_people(...)` with the people they confirmed, or `[]` when they picked "not for anyone specific". Skip that call when the who-for question was not asked. Transfers and income don't create allocations; they set `matched_transfer` / `matched_income_event`. For an income pick, create or link an `income_events` row with `transaction_id` and `month`. Never set `review_status = 'auto_applied'`. When they also named a vendor, create or reuse it and run `assign_vendor_for_description` (Vendors) so earlier charges with the same description get that vendor. That look-back does not change categories.
 7. **Income suggestions**: if `income_source_suggestions` has rows, ask "This deposit repeats about every N days at about $X. Add it as an income source?" (name, frequency, account) and, only after a yes, link the past deposits.
 8. **Recap**: updated balance for every bucket touched and anything skipped, as a chat receipt when you are showing more than one figure (Showing numbers in chat).
 9. `bank_status` (pending/posted) is shown for information only; pending items can be reviewed too.
@@ -122,7 +143,7 @@ If any bucket's `spent` changed since the last huddle (new allocations), show th
 Call out every bucket at 90% or more of plan ("Blow money: $10 left of $120") or over ("Gas is $12.40 over its $160"). If the user asks about one, show its single-bucket chart.
 
 ### Stay quiet
-If there is nothing to review, no unpaid bill (autopay or not) overdue or due within 7 days, and no bucket over budget, send nothing. An autopay bill in that window is still listed, marked on autopay, with no offer to pay it.
+If there is nothing to review, no unpaid bill (autopay or not) overdue or due within 7 days, no bucket over budget, and the Christmas offer is not due, send nothing. An autopay bill in that window is still listed, marked on autopay, with no offer to pay it. The Christmas offer, on the one morning it is due, is still sent.
 
 Sample routine prompt: [docs/routines.md](routines.md).
 
@@ -245,6 +266,207 @@ Save the answer and do not ask this choice again.
 - If they chose self-heal and later ask to fill the rest, switch `mode` to `backfill`, set `status` to `in_progress`, and walk. That is them asking. It is not a second prompt of the original choice.
 - The look-back still does not categorize. After a backfill, transactions that are `needs_review` are still asked one at a time for the category. The vendor line can say the vendor already confirmed, and is not a question.
 
+## Christmas season
+Christmas is the first season. The settings key `seasons` is a map, so a later season can be another key beside `christmas`. Only Christmas is built now.
+
+The season opens the day after US Thanksgiving (the 4th Thursday of November) and runs through December 31. Thanksgiving day itself is still closed. `us_thanksgiving(year)` and `christmas_season(date)` are the dates. `christmas_prompt_due(date)` is the "have I already asked this year?" check.
+
+The offer is once per season, in the Daily huddle (Seasonal offer, above). Saving `offered`, `declined` or `accepted` under `settings.seasons.christmas.<year>` is what stops the repeat. Next year is a new key, so the offer comes back the day after that Thanksgiving.
+
+The bucket is money already set aside, same as every other bucket. What is different is the schedule:
+
+- A new Christmas bucket has `monthly_amount` 0 and `category_id` `christmas` (the category is created if they don't have it, or turned back on if they had dropped it).
+- The amount they named, in whole dollars, is written to `budget_months.planned` for December of that year. `spent` on that row is left as it is.
+- November charges in the season, and a gift that posts in early January, use `budget_month` December 1 of the season year so they count against that one pot.
+- Month rollover does not copy a monthly amount into January, February, and the rest. It creates the December row only, for a year they accepted.
+- If they already had a Christmas bucket with a monthly amount, `save_christmas_choice` leaves `monthly_amount` and the existing `budget_months` rows alone and returns `kept_existing_monthly_bucket`. Tell them that. The weekly set-aside formula is not changed either way. It still reads `planned` and `spent`.
+
+`select save_christmas_choice('accepted', current_date, 800, 'card-spend')` is the call. `funded_by` can be omitted; the function uses the spending account, then a checking account.
+
+### Starting from last year
+When the new season's offer is due and last year has a Christmas plan, show that year before asking them to keep, edit, or start fresh. `christmas_last_year(current_date)` is the receipt. It does not write anything.
+
+```
+LAST CHRISTMAS, 2025
+--------------------------------
+Christmas total              $800.00
+Spent                        $500.00
+Left                         $300.00
+--------------------------------
+Avery Sample                 $200.00  spent $150.00
+Jordan Sample             no amount  spent $150.00
+Riley Sample                 $200.00  spent $200.00
+--------------------------------
+Last year's plan. Nothing copied yet.
+```
+
+Those names and amounts are the made-up sample. Jordan is on the list with no sub-budget, so the amount column says no amount, and the spent column is what was actually assigned.
+
+- **Keep last year** is `copy_christmas_from_last_year(current_date)`. New rows for this year: the same total, the same people, the same sub-budgets. December of this year gets the total. Last year's `christmas_bucket_people`, `christmas_person_budgets`, and December `budget_months` row are not updated.
+- **Edit them** copies first, then one change at a time on this year only. Change an amount with `set_christmas_person_budget` using a date in this season. Remove a person with `remove_christmas_bucket_person(current_date, '<person id>')`, which deletes this year's list row and sub-budget only. Add a person with `save_christmas_bucket_person`. Changing the total is `save_christmas_choice('accepted', current_date, <new amount>)`, which rewrites this December's planned amount and not last December's.
+- **Start fresh** copies nothing. Last year stays. Ask for a new total, then ask whether to set up this year's people.
+
+After a keep or a finished edit, say the new year was copied and last year was left as it was. Show this year's plan as a receipt with no spent yet.
+
+### People you're buying for
+After the total is saved, ask up front, once: "Want to set up the people you're buying for now?" `christmas_sub_budgets_due(current_date)` is that check. Options: `Yes, add people` and `Not now`, plus a typed answer. When you ask, `note_christmas_sub_budgets(current_date, 'offered')`. Not now is `declined`. Do not ask again that season. A later "add Riley to Christmas" from the user is them asking.
+
+Yes means one person at a time:
+
+1. "Who are you buying for?" They type a name. The same question always includes `That's everyone` (last when anyone is already on the list, and available on the first ask too, so they can stop).
+2. "Any amount inside the Christmas total for <name>? Skip is fine." A number is a sub-budget. Skip means they are on the list with no sub-budget.
+3. Save with `save_christmas_bucket_person(current_date, '<name>', null, '<relationship or null>', <amount or null>)`. An existing person id can be passed instead of a name. This does not change December `planned` or `monthly_amount`.
+4. Show the receipt (below). Then ask for the next name, with `That's everyone` on that question.
+5. `That's everyone` is `note_christmas_sub_budgets(current_date, 'done')`.
+
+`set_christmas_person_budget(current_date, 200, 'riley-sample')` is the same save when they already have a person id and an amount. It also puts them on the Christmas list.
+
+After each amount, show a chat receipt. The remainder is the total minus the sub-budgets saved so far. It can be what is still not given to anyone.
+
+```
+CHRISTMAS BUDGETS, 2026
+--------------------------------
+Christmas total              $800.00
+Avery Sample                 $200.00
+Riley Sample                 $200.00
+--------------------------------
+GIVEN TO PEOPLE              $400.00
+STILL UNASSIGNED             $400.00
+```
+
+Those names and amounts are made up. If they skipped Jordan's amount, Jordan is still on the Christmas list and has no line in this receipt.
+
+If `over_total` is true, still save, and add a warning under the receipt. Do not block and do not shrink the total.
+
+```
+GIVEN TO PEOPLE              $900.00
+OVER THE TOTAL               $100.00
+--------------------------------
+Sub-budgets add up to more than the Christmas total.
+They still sit inside it. The total stays $800.00.
+```
+
+`That's everyone` ends it, then `note_christmas_sub_budgets(current_date, 'done')`.
+
+### Shopping charges during the season
+While `christmas_season(current_date)` is open and this year's Christmas total is saved, an uncategorized charge that `looks_like_shopping(description, vendor name)` is true for is asked about Christmas before any other category. Examples of what matches: Amazon, Walmart, Target, a department store, an online retailer, a gift shop. `EXAMPLE MARKETPLACE` does not match. `AMAZON MARKETPLACE` does. The function only chooses the question. It does not write a category, a vendor, or a person.
+
+First question, one charge at a time: "Does this go in the Christmas bucket?" `Yes, Christmas` or `No, something else`, plus a typed answer. No means the usual category interview, and Christmas is not written. Yes means the who-for question next. Still nothing is written.
+
+Who it's for, clickable options in this order, from `list_christmas_bucket_people(<year>)`:
+
+- each saved person on the Christmas list, `Riley Sample (child)` when a relationship is set
+- `Split between people`
+- `Not for anyone specific`
+- `Add another person` always last
+
+A typed answer is still there. `Add another person` asks the name, then the optional sub-budget, saves them with `save_christmas_bucket_person`, and assigns this charge to them. Then show their spent and remaining amounts and the Christmas total (People). Write the Christmas category in that same step, only after they finish.
+
+Spend for the season, when they ask who the gifts were for:
+
+`select person_name, relationship, spend from christmas_spend_by_person where season_year = 2026 order by spend desc`
+
+Show it as a chat receipt.
+
+```
+CHRISTMAS BY PERSON, 2026
+--------------------------------
+Riley Sample                 $200.00
+Avery Sample                 $150.00
+Jordan Sample                $150.00
+--------------------------------
+3 PEOPLE                     $500.00
+```
+
+Those names and amounts are made up.
+
+## People
+A person is who a purchase was for. `people` holds the name, an optional relationship, optional notes, and `active`. `transaction_people` holds the portions. This is separate from `transaction_allocations`, which split a charge across bills, buckets and debts. One Christmas charge stays one bucket. The people split says how that same amount is divided. Writing both would count the dollars twice in the bucket, so person rows do not change `budget_months.spent`.
+
+Any transaction can have people. You ask automatically only when the charge was just categorized as Christmas spending or drawn against the Christmas bucket (`transaction_is_christmas` is the check on a row that is already saved; during the interview, use the option they just picked, before the write). On any other charge, assign a person only when they say so ("that coffee was for Jordan").
+
+Nothing is written until they answer. Hold a new name in the conversation. The category, the vendor, the bucket spent, and the people are written together, after the who-for answer.
+
+On the Christmas who-for question the clickable options are only the people on this year's Christmas list (`list_christmas_bucket_people`), then `Split between people`, then `Not for anyone specific`, and `Add another person` is always last. A typed answer is still there. `Add another person` adds them to the Christmas list, asks for an optional sub-budget, and assigns this charge.
+
+When they assign a person on some other charge, outside that Christmas question, the options are any active person, `Split between people`, `Add a new person`, and `Not for anyone specific`, plus a typed answer.
+
+A typed name that is not in the list is a new person. Ask the name in one question; they can add a relationship in the same answer ("Riley, my kid"). Do not ask a second question for the relationship if they didn't offer one.
+
+**One person.** That person gets the whole charge. The tap or the typed name is the answer. Then write, including `set_transaction_people` with that one person (amount omitted; the function uses the whole charge).
+
+**Not for anyone specific.** Write the category and call `set_transaction_people` with `[]`. No person rows.
+
+**Add another person** (Christmas) or **Add a new person** (any other charge). Ask what to call them. On Christmas, then ask for an optional sub-budget and save them on the Christmas list before the charge is written. The person row and the charge are written together, after they answer, not before.
+
+**Split between people.** Ask which people (they can name several, or add a new one). Then ask the amount for each, one person at a time. After each amount, show a chat receipt with what is assigned and the remainder. Keep going until the remainder is $0.00. Put leftover cents on the last person so the parts add up to the charge exactly. The receipt with a $0.00 remainder is the confirmation. Write only after they confirm it. A "Split…" answer on the category question is still the budget split (bills and buckets). `Split between people` is only the who-for question.
+
+Example (made-up), while the remainder is still open:
+
+```
+CHRISTMAS SPLIT
+EXAMPLE MARKETPLACE          $500.00
+--------------------------------
+Riley Sample                 $200.00
+Avery Sample                 $150.00
+--------------------------------
+ASSIGNED                     $350.00
+REMAINDER                    $150.00
+--------------------------------
+Nothing saved yet.
+```
+
+After they put the remainder on Jordan and confirm:
+
+```
+CHRISTMAS SPLIT
+EXAMPLE MARKETPLACE          $500.00
+--------------------------------
+Riley Sample                 $200.00
+Avery Sample                 $150.00
+Jordan Sample                $150.00
+--------------------------------
+ASSIGNED                     $500.00
+REMAINDER                      $0.00
+```
+
+Then write. After a Christmas person is saved, show where that leaves them and the total. `select christmas_budget_status(<season year>, '<person id>')`.
+
+When they have a sub-budget:
+
+```
+CHRISTMAS, RILEY SAMPLE
+--------------------------------
+This charge                   $80.00
+Spent                        $200.00
+Sub-budget                   $200.00
+Left for Riley                 $0.00
+--------------------------------
+Christmas spent              $500.00
+Christmas total              $800.00
+Left in Christmas            $300.00
+```
+
+When they do not (`has_budget` is false), `remaining` is null. Say there is no sub-budget, and still show their spent amount and the Christmas total. Spending with no person, and spending for a person with no sub-budget, still counts toward the total. A person's sub-budget is not added on top of the total.
+
+The call is:
+
+```sql
+select set_transaction_people(<transaction id>, '[
+  {"person_id":"riley-sample","amount":200},
+  {"person_id":"avery-sample","amount":150},
+  {"name":"Jordan Sample","relationship":"partner","amount":150}
+]'::jsonb);
+```
+
+A set that does not add up is rejected, and a new person named in that call is not kept. Deleting a person who still has rows is refused; set `active` to false so they drop off the options. Inactive people stay on history.
+
+Spend for any month, when they ask:
+
+`select person_name, spend from spend_by_person where month = 'YYYY-MM-01' order by spend desc`
+
+Show it as a chat receipt, same shape as spend by vendor.
+
 ## Categorizing (asking the user, outside the daily huddle)
 Same rule as the Daily huddle: never categorize a bank transaction yourself, and never set `auto_applied`.
 - Show the full list first as a chat receipt (date, amount, description, account; Showing numbers in chat), then **ask one item at a time** so the user can tap an option or type an answer.
@@ -257,19 +479,20 @@ Same rule as the Daily huddle: never categorize a bank transaction yourself, and
   - always a custom typed answer
   - `Transfer` / `Income: <source>` / `Refund` when the row is a deposit
 - The vendor is part of that same question, once per normalized description (Vendors): best guess first, close vendors, a new-vendor guess, `No vendor`, and a typed name. Write the vendor only after they answer, then run the look-back. Do not change categories inside the look-back.
-- Write only after the user picks or types an answer: set `review_status = 'categorized'` (or `skipped`), `expense_type`, `category_id`, the link column, and update `budget_months.spent` for buckets.
+- If the answer is Christmas spending or the Christmas bucket, ask who it was for before writing (People). On any other category, ask who only when they bring a person up.
+- Write only after the user picks or types an answer: set `review_status = 'categorized'` (or `skipped`), `expense_type`, `category_id`, the link column, and update `budget_months.spent` for buckets once. Person rows are `set_transaction_people` and do not add to bucket spent.
 - If the user picks a bucket that doesn't exist, ask whether to create it (monthly amount and funding account).
 
 ## Month rollover (1st of the month)
 1. Insert `bill_instances` for every active `bill_templates` row. Leave `autopay`, `payment_url` and `payment_instructions` on the template; do not copy them onto the instance.
-2. Insert `budget_months` for every bucket (`planned = monthly_amount`, `spent = 0`).
+2. Insert `budget_months` for every bucket (`planned = monthly_amount`, `spent = 0`). The Christmas bucket is the exception when its `monthly_amount` is 0: create its row only for December, with `planned` equal to that year's season amount in `settings.seasons`. Do not insert a $0 Christmas row in other months. A Christmas bucket that already has a monthly amount follows the usual rule.
 3. Unpaid one-offs stay visible (the snapshot includes unpaid older ones); set `carried_over_from` when moving one to the new month.
 4. Create the planned `transfers` row for funding the spending account.
 5. Generate the new month's Budget Plan PDF.
 
 ## Showing buckets (charts)
 Whenever the user asks to see their buckets, their budget, how a bucket is doing, or "show me my groceries bucket", use the bucket chart template. Never draw a generic bar or pie chart.
-1. Run `templates/bucket_chart.sql` through the Supabase connector for the month (`:month` = 'YYYY-MM-01'). It returns one JSON `chart` value: each bucket's `planned` and `spent` (`budget_months` + `spending_budgets`) and every bucket expense for the month (`transaction_allocations` with `target_type = 'bucket'`, joined to `transactions`).
+1. Run `templates/bucket_chart.sql` through the Supabase connector for the month (`:month` = 'YYYY-MM-01'). It returns one JSON `chart` value: each bucket's `planned` and `spent` (`budget_months` + `spending_budgets`) and every bucket expense for the month (`transaction_allocations` with `target_type = 'bucket'`, joined to `transactions`). In November and December the Christmas bucket also has `people`: each person's sub-budget, spent, and remaining. `budget` is null when they have no sub-budget. The chart draws those lines under that bucket. Other buckets have an empty `people` list.
 2. Pick the view:
    - **All buckets / "my budget"**: `--view summary`. One card with each bucket's name, "$spent of $planned", a rounded bar and "$X left" or "$X over", plus the month total.
    - **One bucket**: `--view single --bucket "<name>"`. Big "$X left of $Y" (or "$X over the $Y plan"), the bar, then every expense from the 1st to the last day of the month under small grey date headings.
@@ -282,3 +505,4 @@ Whenever the user asks to see their buckets, their budget, how a bucket is doing
 2. `python3 templates/build_reports.py snapshot.json --config templates/config.json --out ./output`
 3. Output: `YYYY-MM.html`, `YYYY-MM-budget-plan.pdf`, `YYYY-MM-where-the-money-went.pdf`. Check the PDFs visually (`pdftoppm -r 60 -png file.pdf page`) before sending.
 4. Blank pencil versions: `python3 templates/build_blank.py --config templates/config.json`.
+5. In November and December, when `christmas_by_person` has rows, the dashboard Page and the Where the Money Went PDF include a short Christmas-by-person list. Other months leave it out.

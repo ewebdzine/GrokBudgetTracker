@@ -17,6 +17,9 @@
   .bar u { position: absolute; inset: 0 auto 0 0; background: var(--p); border-radius: 99px; }
   .bar.near u { background: var(--amber); } .bar.over u { background: var(--red); }
   .left { font-size: 13.5px; margin-top: 6px; color: var(--muted); } .left.near { color: var(--amber); } .left.over { color: var(--red); font-weight: 700; }
+  .subs { margin-top: 8px; padding-left: 2px; }
+  .subr { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; color: var(--muted); padding: 2px 0; }
+  .subr span:first-child { color: var(--text); font-weight: 600; }
   .tot { display: flex; justify-content: space-between; border-top: 1px solid var(--line); margin-top: 8px; padding-top: 14px; font-size: 17px; } .tot b.ok { color: var(--green); }
   /* literal buckets */
   .bks { display: flex; gap: 26px; justify-content: center; padding: 6px 4px 0; }
@@ -61,8 +64,18 @@
 const D = window.BUCKET_DATA || JSON.parse(document.getElementById("data").textContent);
 const q = new URLSearchParams(location.search), view = q.get("view") || "summary";
 const $ = (n) => "$" + n.toLocaleString("en-US", { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 });
-const st = (b) => b.spent > b.planned ? "over" : b.spent >= 0.9 * b.planned ? "near" : "ok";
+const ratio = (b) => (b.planned > 0 ? b.spent / b.planned : b.spent > 0 ? Infinity : 0);
+const st = (b) => (b.spent > b.planned ? "over" : b.planned > 0 && b.spent >= 0.9 * b.planned ? "near" : "ok");
 const leftTxt = (b) => b.spent > b.planned ? `${$(+(b.spent - b.planned).toFixed(2))} over` : `${$(+(b.planned - b.spent).toFixed(2))} left`;
+const personLines = (b) => {
+  const ps = b.people || [];
+  if (!ps.length) return "";
+  return `<div class="subs">${ps.map((p) => {
+    const of = p.budget == null ? $(p.spent || 0) : `${$(p.spent || 0)} of ${$(p.budget)}`;
+    const left = p.budget == null ? "no sub-budget" : (p.remaining < 0 ? `${$(Math.abs(p.remaining))} over` : `${$(p.remaining)} left`);
+    return `<div class="subr"><span>${p.name}</span><span>${of}</span><span>${left}</span></div>`;
+  }).join("")}</div>`;
+};
 const blob = (s = 40) => `<svg class="blob" width="${s}" height="${s}" viewBox="0 0 100 100"><path d="M50 6 C74 4 94 18 95 46 C96 74 80 95 52 95 C24 96 5 80 5 52 C4 22 24 8 50 6 Z" fill="#8350f2"/><ellipse cx="38" cy="28" rx="20" ry="10" fill="#fff" opacity=".12" transform="rotate(-20 38 28)"/><ellipse cx="46" cy="38" rx="5.2" ry="8.5" fill="#fff"/><ellipse cx="64" cy="38" rx="5.2" ry="8.5" fill="#fff"/></svg>`;
 const head = (t, s) => `<div class="hd">${blob()}<div><h1>${t}</h1><small>${s}</small></div></div>`;
 // Spent-vs-planned bar. Over budget: the track is rescaled so the planned limit sits at 80% of the width, the part
@@ -70,7 +83,7 @@ const head = (t, s) => `<div class="hd">${blob()}<div><h1>${t}</h1><small>${s}</
 // Near the limit (90%+) the fill is amber and the limit marker shows at the end.
 const LIMIT_AT = 80;
 const bar = (b) => {
-  const s = st(b), r = b.spent / b.planned;
+  const s = st(b), r = ratio(b);
   if (s !== "over") return `<div class="barw"><div class="bar ${s}"><u style="width:${Math.min(100, 100 * r)}%"></u></div>${s === "near" ? `<i class="lim" style="left:100%"></i>` : ""}</div>`;
   const end = Math.min(100, Math.max(LIMIT_AT + 8, LIMIT_AT * r));  // overflow always visible
   return `<div class="barw over"><div class="bar"><u class="in" style="width:${LIMIT_AT}%"></u><u class="ov" style="left:${LIMIT_AT}%;width:${end - LIMIT_AT}%"></u></div>
@@ -78,18 +91,18 @@ const bar = (b) => {
 };
 function card() {
   const P = D.buckets.reduce((a, b) => a + b.planned, 0), S = D.buckets.reduce((a, b) => a + b.spent, 0);
-  return `<div class="card">${head(D.title, D.subtitle)}${D.buckets.map((b) => `<div class="row"><div class="rt"><b>${b.name}</b><span><span class="amt">${$(b.spent)}</span> of ${$(b.planned)}</span></div>${bar(b)}<div class="left ${st(b)}">${leftTxt(b)}</div></div>`).join("")}
+  return `<div class="card">${head(D.title, D.subtitle)}${D.buckets.map((b) => `<div class="row"><div class="rt"><b>${b.name}</b><span><span class="amt">${$(b.spent)}</span> of ${$(b.planned)}</span></div>${bar(b)}<div class="left ${st(b)}">${leftTxt(b)}</div>${personLines(b)}</div>`).join("")}
     <div class="tot"><span>Spent ${$(+S.toFixed(2))} of ${$(P)}</span><b class="${S <= P ? "ok" : ""}">${$(+(P - S).toFixed(2))} left</b></div></div>`;
 }
 function bucketSvg(b) { // literal bucket, fill level = spent / planned; overflow drips over the rim when over budget
-  const f = Math.min(1, b.spent / b.planned), s = st(b), col = s === "over" ? "#dc2626" : s === "near" ? "#d97706" : "#8350f2";
+  const f = Math.min(1, Number.isFinite(ratio(b)) ? ratio(b) : 1), s = st(b), col = s === "over" ? "#dc2626" : s === "near" ? "#d97706" : "#8350f2";
   const top = 30, bot = 150, y = bot - f * (bot - top), xl = (y) => 14 + (y - top) * 0.12, xr = (y) => 136 - (y - top) * 0.12;
   return `<svg width="150" height="170" viewBox="0 0 150 170">
     <path d="M14 30 L136 30 L121.6 150 Q75 162 28.4 150 Z" fill="#f3f0fd" stroke="#b9a8ef" stroke-width="4"/>
     <path d="M${xl(y)} ${y} L${xr(y)} ${y} L121.6 150 Q75 162 28.4 150 Z" fill="${col}" opacity=".85"/>
     ${s === "over" ? `<path d="M118 30 q8 14 2 30" stroke="${col}" stroke-width="7" stroke-linecap="round" fill="none"/>` : ""}
     <ellipse cx="75" cy="30" rx="61" ry="11" fill="none" stroke="#b9a8ef" stroke-width="4"/>
-    <text x="75" y="${Math.max(60, y + 34)}" text-anchor="middle" font-size="20" font-weight="800" fill="${f > .45 ? "#fff" : "#8350f2"}">${Math.round(100 * b.spent / b.planned)}%</text></svg>`;
+    <text x="75" y="${Math.max(60, y + 34)}" text-anchor="middle" font-size="20" font-weight="800" fill="${f > .45 ? "#fff" : "#8350f2"}">${Number.isFinite(ratio(b)) ? Math.round(100 * ratio(b)) : 100}%</text></svg>`;
 }
 function buckets() {
   return `<div class="card" style="width:760px">${head(D.month + " buckets", "How full each bucket is · example data")}<div class="bks">${D.buckets.map((b) =>
@@ -106,13 +119,14 @@ function timeline(rows) {
 function single() {
   const b = D.buckets.find((x) => x.name.toLowerCase() === (q.get("bucket") || "Groceries").toLowerCase()) || D.buckets[0];
   return `<div class="card single">${head(b.name + " bucket", D.month + " · example data")}<div class="big ${st(b)}">${$(+Math.abs(b.planned - b.spent).toFixed(2))} <small>${b.spent > b.planned ? "over" : "left of"} ${b.spent > b.planned ? "the " + $(b.planned) + " plan" : $(b.planned)}</small></div>
-    ${bar(b)}<div class="mini"><span>${$(b.spent)} spent</span><span>${Math.round(100 * b.spent / b.planned)}% used</span></div>
+    ${bar(b)}<div class="mini"><span>${$(b.spent)} spent</span><span>${Number.isFinite(ratio(b)) ? Math.round(100 * ratio(b)) : 100}% used</span></div>
+    ${personLines(b)}
     ${timeline(b.expenses || b.recent || [])}</div></div>`;
 }
 function pailSvg(b, peek) {
   // Bucket like the video's bucket scene: rim ellipse, tapered body, wire handle. Fill = spent / planned.
   // Over budget: fills to the rim in amber and spills over the side into a little puddle.
-  const r = b.spent / b.planned, over = r > 1, f = Math.min(1, r);
+  const r = ratio(b), over = !Number.isFinite(r) || r > 1, f = Math.min(1, Number.isFinite(r) ? r : 1);
   const T = 70, B = 214, L = 20, R = 170, inset = 18;                       // rim y, base y, rim x span, taper at base
   const xl = (y) => L + inset * (y - T) / (B - T), xr = (y) => R - inset * (y - T) / (B - T);
   const y = B - f * (B - T - 4), fill = over ? "#f59e0b" : "#8350f2", deep = over ? "#d97706" : "#6d3fe0";
@@ -133,7 +147,7 @@ function pailSvg(b, peek) {
     <path d="M${L} ${T} L${L + inset} ${B} Q95 ${B + 14} ${R - inset} ${B} L${R} ${T}" fill="none" stroke="#b9a8ef" stroke-width="5" stroke-linejoin="round"/>
     <path d="M${L + 2} ${T} A${(R - L) / 2 - 2} 15 0 0 0 ${R - 2} ${T}" fill="none" stroke="#b9a8ef" stroke-width="5"/>
     ${peek ? "" : `<path d="M${L + 2} ${T} A${(R - L) / 2 - 2} 15 0 0 1 ${R - 2} ${T}" fill="none" stroke="#b9a8ef" stroke-width="5"/>`}
-    <text x="95" y="${Math.min(B - 14, Math.max(T + 44, y + 40))}" text-anchor="middle" font-size="26" font-weight="800" fill="${f > .3 ? "#fff" : "#8350f2"}">${Math.round(100 * r)}%</text></svg>`;
+    <text x="95" y="${Math.min(B - 14, Math.max(T + 44, y + 40))}" text-anchor="middle" font-size="26" font-weight="800" fill="${f > .3 ? "#fff" : "#8350f2"}">${Number.isFinite(r) ? Math.round(100 * r) : 100}%</text></svg>`;
 }
 function pails() {
   const peekAt = D.peek || D.buckets[0].name;
