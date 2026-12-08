@@ -1,4 +1,4 @@
--- FAKE sample data for trying the tracker. Run after all migrations (0001-0011). Every name/amount is invented.
+-- FAKE sample data for trying the tracker. Run after all migrations (0001-0012) and seed_categories.sql. Every name, amount, and image URL is invented.
 insert into public.accounts (id,name,nickname,institution,account_type,last4,mask,kind,owner_name,funding_role) values
  ('chk-bills','Bills checking','Bills checking','Example Community Bank','checking','1111','1111','checking','Alex Sample','bills'),
  ('card-spend','Spending debit card','Spending card','Example Fintech','checking','2222','2222','checking','Alex Sample','spending'),
@@ -117,9 +117,25 @@ insert into public.transactions (plaid_id, external_id, account_id, date, amount
 select public.set_transaction_people(
   (select id from public.transactions where external_id = 'sample-5'),
   '[{"person_id":"jordan-sample","amount":22.50}]'::jsonb);
-select public.set_transaction_people(
+-- The $500 marketplace charge is three made-up gifts. The line amounts are the
+-- person split. Placeholder photos only (example.com). No real product images.
+select public.save_order_items(
   (select id from public.transactions where external_id = 'sample-10'),
-  '[{"person_id":"riley-sample","amount":200},{"person_id":"avery-sample","amount":150},{"person_id":"jordan-sample","amount":150}]'::jsonb);
+  'example-marketplace-1000',
+  'Example Marketplace',
+  'gmail',
+  '[
+    {"line_no":1,"description":"Example blocks","quantity":1,"unit_price":200.00,"item_amount":200.00,"image_url":"https://example.com/images/example-blocks.png","product_url":"https://example.com/shop/example-blocks"},
+    {"line_no":2,"description":"Example book","quantity":1,"unit_price":150.00,"item_amount":150.00,"image_url":"https://example.com/images/example-book.png","product_url":"https://example.com/shop/example-book"},
+    {"line_no":3,"description":"Example scarf","quantity":1,"unit_price":150.00,"item_amount":150.00,"image_url":"https://example.com/images/example-scarf.png","product_url":"https://example.com/shop/example-scarf"}
+  ]'::jsonb,
+  0, 0, 0,
+  'EX-1000',
+  'Sample order confirmation. One charge for the whole order.'
+);
+select public.assign_order_item_people(
+  (select id from public.transactions where external_id = 'sample-10'),
+  '[{"line_no":1,"person_id":"riley-sample"},{"line_no":2,"person_id":"avery-sample"},{"line_no":3,"person_id":"jordan-sample"}]'::jsonb);
 insert into public.settings (key, value) values (
  'seasons',
  '{"christmas":{"2025":{"answer":"accepted","asked_at":"2025-11-28T15:00:00Z","amount":800,"bucket_id":"christmas","category_id":"christmas","budget_month":"2025-12-01","sub_budgets":"done"}}}'::jsonb
@@ -133,3 +149,48 @@ select public.set_christmas_person_budget(date '2025-12-01', 200, 'avery-sample'
 select public.save_christmas_bucket_person(date '2025-12-01', null, 'jordan-sample');
 insert into public.transactions (plaid_id, external_id, account_id, date, amount, description, bank_status, review_status) values
  ('sample-11','sample-11','card-spend','2025-12-16',-86.40,'AMAZON MARKETPLACE','posted','needs_review');
+
+-- January Target charge, already reviewed. Tax, shipping, and a discount are
+-- spread across two made-up items so the lines equal $54.17. Not Christmas.
+insert into public.transactions (plaid_id, external_id, account_id, date, amount, description, category, category_id, expense_type, matched_budget, bank_status, review_status) values
+ ('sample-12','sample-12','card-spend','2026-01-08',-54.17,'TARGET.COM EXAMPLE','Shopping','shopping','budget_bucket','shopping','posted','categorized');
+select public.save_order_items(
+  (select id from public.transactions where external_id = 'sample-12'),
+  'example-target-1002',
+  'target',
+  'gmail',
+  '[
+    {"line_no":1,"description":"Example kettle","quantity":1,"unit_price":20.00,"item_amount":20.00,"image_url":"https://example.com/images/example-kettle.png","product_url":"https://example.com/shop/example-kettle"},
+    {"line_no":2,"description":"Example mug","quantity":1,"unit_price":30.00,"item_amount":30.00,"image_url":"https://example.com/images/example-mug.png","product_url":"https://example.com/shop/example-mug"}
+  ]'::jsonb,
+  3.50, 5.00, 4.33,
+  'EX-1002',
+  'Sample order. Tax, shipping, and a discount are in the line prices.'
+);
+select public.assign_order_item_people(
+  (select id from public.transactions where external_id = 'sample-12'),
+  '[{"line_no":1,"person_id":"jordan-sample"},{"line_no":2,"person_id":"riley-sample"}]'::jsonb);
+
+-- A made-up credit union reached through the browser. The login is not stored.
+insert into public.accounts (id, name, nickname, institution, account_type, last4, mask, kind, owner_name, funding_role) values
+ ('cu-example','Example Credit Union','Example CU','Example Credit Union','other','4444','4444','other','Alex Sample','none');
+select public.save_connection_choice('finance', 'connected', '{}'::jsonb);
+select public.save_connection_choice('gmail', 'connected', '{}'::jsonb);
+select public.save_connection_choice('shop', 'connected', '{}'::jsonb);
+select public.save_connection_choice('paypal', 'skipped', '{}'::jsonb);
+select public.save_connection_choice('x_money', 'skipped', '{}'::jsonb);
+select public.save_connection_choice('robinhood', 'skipped', '{}'::jsonb);
+select public.save_connection_choice('webull', 'skipped', '{}'::jsonb);
+select public.save_connection_choice('venmo', 'csv', '{}'::jsonb);
+select public.save_connection_choice('cash_app', 'skipped', '{}'::jsonb);
+select public.save_connection_choice('browser', 'taught', '{
+  "id": "example-credit-union",
+  "portal_name": "Example Credit Union",
+  "url": "https://example.com/credit-union",
+  "vault": "grok",
+  "schedule": "daily",
+  "account_id": "cu-example",
+  "steps": "Open Activity. Choose the dates. Export CSV. Columns are date, description, and amount."
+}'::jsonb);
+insert into public.transactions (external_id, account_id, date, amount, description, source, bank_status) values
+ ('browser-example-credit-union-2026-01-09-fee','cu-example','2026-01-09',-3.00,'EXAMPLE CREDIT UNION MONTHLY FEE','browser','posted');

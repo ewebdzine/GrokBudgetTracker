@@ -11,7 +11,7 @@ Go step by step. The bot should explain each step in plain language and wait for
 In Grok Bot, add the Supabase connector and sign in **with the same Supabase account you just created** (same GitHub, ChatGPT or email login), otherwise Grok won't see your project. Ask the bot: *"List my Supabase projects."* Confirm it shows the project you just made. Tell the bot that project is the budget ledger.
 
 ## 3. Apply migrations in order
-Ask: *"Apply GrokBudgetTracker migration 0001 to my budget project. Explain it first."* Repeat for 0002 through 0011. Migration 0008 creates the private `bill-documents` Storage bucket and the `documents` table, so bill photos and receipts stay in your project too. Migration 0009 adds `autopay`, `payment_url` and `payment_instructions` on recurring bill templates and on one-off bills. Migration 0010 adds vendors: a display name, the bank-description patterns that identify a vendor, and an optional link from transactions, recurring bills and one-off bills. Migration 0011 adds people (who a purchase was for) and the pieces for a once-a-year Christmas spending offer. It does not create a Christmas bucket and it does not assign anyone to existing charges. Each file is applied as its own migration with the same name. Afterwards ask the bot to run Supabase's security advisor; the only expected notice is "RLS enabled, no policy" (intentional: deny-all).
+Ask: *"Apply GrokBudgetTracker migration 0001 to my budget project. Explain it first."* Repeat for 0002 through 0012. Migration 0008 creates the private `bill-documents` Storage bucket and the `documents` table, so bill photos and receipts stay in your project too. Migration 0009 adds `autopay`, `payment_url` and `payment_instructions` on recurring bill templates and on one-off bills. Migration 0010 adds vendors: a display name, the bank-description patterns that identify a vendor, and an optional link from transactions, recurring bills and one-off bills. Migration 0011 adds people (who a purchase was for) and the pieces for a once-a-year Christmas spending offer. It does not create a Christmas bucket and it does not assign anyone to existing charges. Migration 0012 adds order lines (item, price, photo link, who it was for) and records which read-only sources you picked. It does not categorize existing charges and it does not copy a password. Each file is applied as its own migration with the same name. Afterwards ask the bot to run Supabase's security advisor; the only expected notice is "RLS enabled, no policy" (intentional: deny-all).
 
 ## 4. Categories (Grok-led interview)
 `supabase/seed_categories.sql` preloads a standard category list: the core set (housing, utilities, insurance, groceries, fuel, dining out, medical, transfers, income ...) plus **common optional categories** taken from widely used budget templates (YNAB, Ramsey, 50/30/20 lists): childcare, kids activities, pets and vet, personal care, clothing, health/pharmacy, fitness, phone, car payment, parking/transit, household supplies, lawn and garden, HOA, home improvement, charitable giving, holidays, Christmas, travel, hobbies, fun money, emergency fund, retirement, education savings, annual fees, work expenses, miscellaneous.
@@ -25,7 +25,18 @@ The bot runs this as an interview; you don't edit SQL:
 ## 4b. Bill photos (optional)
 To let Grok save photos you send, deploy the Edge Function in `supabase/functions/bill-documents` (Supabase CLI: `supabase functions deploy bill-documents`), set a secret with `supabase secrets set UPLOAD_SECRET=<random>`, and save that secret in the Grok vault when Grok asks. Without it, you can upload files yourself in the Supabase dashboard (Storage > bill-documents) and tell Grok which bill they belong to.
 
-## 5. Register and connect your bank accounts (required)
+## 5. Connect the accounts you use (Grok-led interview)
+Tell them every place Grok can read, then help them connect the ones they use, one at a time. The full list, and the promise that it is read-only, is [docs/CONNECTIONS.md](docs/CONNECTIONS.md). GrokBudgetTracker never moves money. The only exception is a Daily huddle bill payment after they say yes to that bill.
+
+1. **What is already connected.** Check the Finance connector, PayPal, X Money, Robinhood, Webull, Shop, and Gmail, and read `settings` key `connections` plus `registered_accounts`. Show that short list. Do not ask again about a source that is already connected.
+2. **Offer the rest, one at a time**, with clickable options and a typed answer. Skip anything already connected. Order: banks, cards, loans and brokerage (Finance / Plaid); PayPal; X Money (balance and transactions only); Robinhood; Webull; Shop; Gmail (order emails); Venmo; Cash App; then "Any other account that only lives on a website?"
+3. **Record each answer** with `save_connection_choice` before moving on. Status is `connected`, `skipped`, `later`, or, for Venmo and Cash App, `csv` or `browser`. A browser portal is its own call: portal name, https URL, and which vault holds the login (`grok` or `1password`). Never write the password, PIN, security answer, or one-time code into the ledger. Say that the credentials live in the vault.
+4. **Venmo and Cash App have no connector.** Do not say Grok can read the phone app. Offer a CSV export, or the browser path below.
+5. **No connector** (a small bank, credit union, store card, utility, Venmo, Cash App, and so on). Explain the browser option: Grok can sign in on the site in its own browser when the site allows it. They teach the steps once (where the transactions are, how to export or read them). Grok saves that as the portal's steps and pulls on the schedule they pick. A two-factor code or a captcha may need them. Ask about these sites one at a time until they say done. Prompt: [prompts/browser-portal.md](prompts/browser-portal.md).
+
+Then register and connect the accounts they said yes to.
+
+## 5a. Register the accounts they chose
 The bot will not sync or categorize until at least one account is registered (`select * from registered_accounts`).
 
 **5a. Register each account.** For every checking, savings or credit-card account you want tracked, tell the bot:
@@ -47,7 +58,7 @@ The bot inserts one `accounts` row per account with `connected = false`.
 - keep the account with `connected = false` and `status = 'disconnected'`;
 - **manual entry**: tell the bot each transaction ("$42.10 at the hardware store on the 3rd from card-spend"); it saves it with `source = 'manual'` and an `external_id` like `manual-<date>-<n>`;
 - **CSV**: download a CSV from your bank's website and send it to the bot; it maps the columns (date, description, amount), shows you a preview, and imports with `source = 'csv'` and `external_id` = a hash of the row, so re-imports don't duplicate.
-- **Venmo / PayPal / cash**: register them as accounts of type `venmo`, `paypal` or `cash`. Import their activity by CSV export or manual entry with `source = 'venmo'` / `'paypal'` (use their transaction id as `external_id`) or `'manual'` for cash.
+- **Venmo / Cash App / cash**: Venmo and Cash App have no connector. Do not read the phone app. Register Venmo as type `venmo` and import a CSV with `source = 'venmo'`. Register Cash App as type `other` and import a CSV with `source = 'csv'`. Or use a browser portal (step 5 above) and import with `source = 'browser'`. PayPal prefers its connector (`source = 'paypal'`). Cash is `source = 'manual'`.
 If a connection later needs re-login, the bot sets `status = 'needs_reauth'` and tells you.
 
 **5g. Vendors on imported history.** A brand-new ledger has no past charges, so skip this. If a saved sync or a CSV import left transactions with no vendor (`vendor_review_groups` has rows) and `settings` has no `vendors_backfill` key, ask once, with the clickable options `Backfill now` and `Let it self-heal`, then save the answer. How the walk and the self-heal work: [docs/workflows.md](docs/workflows.md) (Vendors). Do not ask again.
@@ -65,7 +76,7 @@ The bot asks **one question at a time** (a choice widget with a typed answer). O
 
 ## 7. Reports: Page, PDF or both
 Grok asks one question with three options:
-- `Interactive Page` (default): a Grok Bot Page with this month's dashboard, refreshed in place each month ([templates/DASHBOARD.md](templates/DASHBOARD.md)), plus an optional Monthly Budget calendar Page ([templates/MONTHLY_CALENDAR.md](templates/MONTHLY_CALENDAR.md));
+- `Interactive Page` (default): a shareable Grok Bot Page with this month's dashboard, refreshed in place each month ([templates/DASHBOARD.md](templates/DASHBOARD.md)). It includes the People section: item cards, Christmas sub-budget versus spent, filters by person and year, and a Gift list toggle that hides prices. Send that Page when someone should see it. An optional Monthly Budget calendar Page is separate ([templates/MONTHLY_CALENDAR.md](templates/MONTHLY_CALENDAR.md));
 - `Printable PDF`: the Monthly Budget Plan and Where the Money Went PDFs;
 - `Both`.
 It saves the answer in `settings` as key `reports`, for example `{"page": true, "pdf": false}`. If PDFs are on, copy `templates/config.example.json` to `templates/config.json` and set labels and the bills/spending account ids. You can change this any time ("send me PDFs too").

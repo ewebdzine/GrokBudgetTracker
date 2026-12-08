@@ -351,7 +351,9 @@ They still sit inside it. The total stays $800.00.
 ### Shopping charges during the season
 While `christmas_season(current_date)` is open and this year's Christmas total is saved, an uncategorized charge that `looks_like_shopping(description, vendor name)` is true for is asked about Christmas before any other category. Examples of what matches: Amazon, Walmart, Target, a department store, an online retailer, a gift shop. `EXAMPLE MARKETPLACE` does not match. `AMAZON MARKETPLACE` does. The function only chooses the question. It does not write a category, a vendor, or a person.
 
-First question, one charge at a time: "Does this go in the Christmas bucket?" `Yes, Christmas` or `No, something else`, plus a typed answer. No means the usual category interview, and Christmas is not written. Yes means the who-for question next. Still nothing is written.
+First question, one charge at a time: "Does this go in the Christmas bucket?" `Yes, Christmas` or `No, something else`, plus a typed answer. No means the usual category interview, and Christmas is not written. Yes means the order lookup, when this charge is Amazon, Walmart, Target, or a Shop order, and then the who-for question. Still nothing is written until they finish.
+
+When `order_lookup_merchant(description)` is not null, or the charge is a Shop order, look up the items before the who-for question (Order items, below). Show each item as a shopping product card: thumbnail, name, price, and a link to the product page. Then ask who it was for. The cards come first. A whole-order answer assigns every line to one person. An item-by-item answer shows that item's card on each question.
 
 Who it's for, clickable options in this order, from `list_christmas_bucket_people(<year>)`:
 
@@ -380,10 +382,35 @@ Jordan Sample                $150.00
 
 Those names and amounts are made up.
 
+What each person received, as items, is `person_purchases` (Order items). Show that on the shareable dashboard Page, not in a PDF.
+
+## Order items
+When a charge is from Amazon, Walmart, Target, or a Shop / Shopify store (`order_lookup_merchant` is `amazon`, `walmart`, `target`, or `shop`, or the Shop connector has the order), look up the lines during review. One charge at a time. Do not categorize it from the lookup, and do not assign a person until they answer.
+
+Try, in this order:
+
+1. Gmail. A matching order-confirmation or shipment email: same merchant, the charge date within 21 days after the order (or 2 days before, for a pending post), and an amount that matches. A shipment email whose total equals this charge supplies this charge's items. An order confirmation whose total equals this charge supplies every item. One order that becomes several charges shares one `order_number` and `order_key`. Lines already in `order_lines` for that key are claimed. Do not offer them again. If the charge is only part of the order and no email lists which items shipped, show the remaining items and ask which ones are in this charge. Do not guess.
+2. The Shop connector, for an order paid with Shop Pay or placed at a Shopify store, matched the same way.
+3. The retailer's signed-in order history in the browser, only after they say yes for this charge. The login stays in the Grok vault or 1Password. A two-factor code or a captcha may need them. Do not write the code down.
+
+If Gmail is not connected and they have not skipped it, you may ask once to connect it. If they skipped it, do not ask again on every charge.
+
+Show the items as product cards, the same card style used when shopping: a thumbnail, the item name, the price (the line after tax, shipping and discounts), and a link to the product page. Fill `image_url` and `product_url` from the email, the Shop order, or the order page. Store only those URLs. A tracking pixel is refused. If they want a copy kept, put the file in the private `bill-documents` bucket and save that path as `image_path`. If a card cannot be shown, attach the thumbnail image instead. When there is no photo, the card says no photo.
+
+Tax, shipping and discounts are spread in proportion to the item prices. `save_order_items` rounds so the lines add up to the charge to the cent. Always save the lines once they confirm the items are right, even when the who-for answer is still coming, and even when the answer is not for anyone specific.
+
+Then one question: was it all for one person, or should each item go to a different person? Options are the saved people (on a Christmas charge, the Christmas list, with `Add another person` last), `Each item to a different person`, `Add a new person` when it is not the Christmas list, `Not for anyone specific`, and a typed answer.
+
+All one person writes every line's `person_id` and one `transaction_people` row for the whole charge, through `assign_order_item_people`. Not for anyone specific saves the lines with no person and clears `transaction_people`. Item by item asks once per item, and that question shows that item's card. A mix of a person and "not for anyone" is rejected, because person rows have to add up to the whole charge or be empty. Ask again. The grouped line amounts are the person split. They are not added a second time into the bucket.
+
+Outside the Christmas season, the same lookup and cards run for those retailers after they categorize the charge, unless it is a transfer or income. On any other merchant, ask who only when they bring a person up, or when it is Christmas.
+
+`select person_name, year, item, amount, date, retailer from person_purchases where person_name = 'Riley Sample' order by date` answers what was bought for someone. Filter `christmas_year` for a Christmas season. The shareable dashboard Page (templates/DASHBOARD.md) shows the cards, the Christmas sub-budget versus spent, and filters for person and year. A Gift list toggle hides prices. These lines are not printed on the Monthly Budget Plan or Where the Money Went PDFs.
+
 ## People
 A person is who a purchase was for. `people` holds the name, an optional relationship, optional notes, and `active`. `transaction_people` holds the portions. This is separate from `transaction_allocations`, which split a charge across bills, buckets and debts. One Christmas charge stays one bucket. The people split says how that same amount is divided. Writing both would count the dollars twice in the bucket, so person rows do not change `budget_months.spent`.
 
-Any transaction can have people. You ask automatically only when the charge was just categorized as Christmas spending or drawn against the Christmas bucket (`transaction_is_christmas` is the check on a row that is already saved; during the interview, use the option they just picked, before the write). On any other charge, assign a person only when they say so ("that coffee was for Jordan").
+Any transaction can have people. During the Christmas season, a shopping charge is asked about Christmas before it is categorized (Shopping charges during the season). Amazon, Walmart, Target, and Shop orders also get the item cards before the who-for question (Order items), in season or not, unless the row is a transfer or income. On any other charge, assign a person only when they say so ("that coffee was for Jordan"). `transaction_is_christmas` is the check on a row that is already saved.
 
 Nothing is written until they answer. Hold a new name in the conversation. The category, the vendor, the bucket spent, and the people are written together, after the who-for answer.
 
@@ -505,4 +532,5 @@ Whenever the user asks to see their buckets, their budget, how a bucket is doing
 2. `python3 templates/build_reports.py snapshot.json --config templates/config.json --out ./output`
 3. Output: `YYYY-MM.html`, `YYYY-MM-budget-plan.pdf`, `YYYY-MM-where-the-money-went.pdf`. Check the PDFs visually (`pdftoppm -r 60 -png file.pdf page`) before sending.
 4. Blank pencil versions: `python3 templates/build_blank.py --config templates/config.json`.
-5. In November and December, when `christmas_by_person` has rows, the dashboard Page and the Where the Money Went PDF include a short Christmas-by-person list. Other months leave it out.
+5. In November and December, when `christmas_by_person` has rows, the dashboard Page and the Where the Money Went PDF include a short Christmas-by-person list. Other months leave that short list out of the PDF. Order items and the filterable per-person gift view are only on the shareable dashboard Page (templates/DASHBOARD.md). They are not added to either PDF.
+6. The Page is what you send someone. It has a People section: item cards (thumbnail, name, amount, retailer, date), Christmas sub-budget versus spent, filters for person and year, and a Gift list toggle that hides prices. Publish it with the Grok Page tools and share that Page. A gift list is the same Page with prices hidden, or a second Page built from the same data with amounts left out.

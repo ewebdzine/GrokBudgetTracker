@@ -4,7 +4,7 @@ How the Finance bot checks for a newer GrokBudgetTracker and helps the user upda
 
 ## Where versions live
 - **Installed version**: recorded at install in your memory/setup notes as `GrokBudgetTracker installed version: X.Y.Z` (ONBOARDING step 9). Also kept in the `settings` row `grokbudgettracker` (`{"version": "X.Y.Z"}`) if the user has it. If neither exists, ask the user once which version they installed (or treat it as `0.0.0` and say so).
-- **Latest version**: `https://raw.githubusercontent.com/ewebdzine/GrokBudgetTracker/main/VERSION` (one semver line, e.g. `0.14.0`).
+- **Latest version**: `https://raw.githubusercontent.com/ewebdzine/GrokBudgetTracker/main/VERSION` (one semver line, e.g. `0.15.0`).
 - **What changed**: `https://raw.githubusercontent.com/ewebdzine/GrokBudgetTracker/main/CHANGELOG.md`, one `## X.Y.Z - date` heading per release.
 
 ## Check
@@ -27,6 +27,11 @@ Send one short message in plain words:
 2. **Templates, prompts and docs**: re-pull them from `raw.githubusercontent.com/ewebdzine/GrokBudgetTracker/main/...`. Keep the user's own files: never overwrite `templates/config.json`, their routine times, or anything they customized; if a template they edited changed upstream, show the difference and ask.
 3. **Routines and setup prompt**: if the release changes a routine prompt or the setup rules, show the new text and update only after OK.
 4. **Record**: update the installed version in memory (and the `settings` row if used) to the new version, then confirm in one line what changed.
+
+## Upgrading to 0.15.0 (Connections and order items)
+- New migration `supabase/migrations/0012_connections_and_order_items.sql`. Explain it, show it, and apply it only after the user says OK. It adds `order_items` and `person_purchases`, and widens `transactions.source` with `x_money`, `robinhood`, `webull`, and `browser`. It does not categorize existing charges and it does not assign a person. `settings.connections` is written later, when they answer, by `save_connection_choice`.
+- Mention, before anything is applied: they can connect more read-only sources, and Amazon, Walmart, Target, and Shop charges can be looked up as item cards. The shareable dashboard Page shows those items and Christmas sub-budgets, and can hide prices. The monthly PDFs are unchanged.
+- After OK, replace the Daily huddle prompt and the Finance bot setup rules. Offer the connect-your-accounts interview once if `settings` has no `connections` key. Do not ask again about a source they already skipped or connected.
 
 ## Upgrading to 0.14.0 (People and Christmas season)
 - New migration `supabase/migrations/0011_people_and_seasons.sql`. Explain it in plain language, show it, and apply it only after the user says OK. It adds `people` (name, optional relationship and notes, active) and `transaction_people` (who a charge was for, and how much). When a charge has person rows, those amounts must add up to the charge. It also adds the date helpers and `save_christmas_choice` for a once-a-year Christmas offer. It does not assign a person to existing charges, and it does not create a Christmas bucket. Bucket set-aside math is unchanged.

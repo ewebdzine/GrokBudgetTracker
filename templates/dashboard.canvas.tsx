@@ -1,4 +1,4 @@
-import { Page, Section, Metrics, Table, Bars, Segmented, Grid, Rows, Callout, Text, Properties, useState } from "grok/canvas";
+import { Page, Section, Metrics, Table, Bars, Segmented, Grid, Rows, Callout, Text, Properties, Image, useState } from "grok/canvas";
 
 // GrokBudgetTracker monthly dashboard. Grok replaces DATA each month from Supabase (see templates/DASHBOARD.md).
 // This copy holds FAKE sample data only.
@@ -35,8 +35,33 @@ const DATA = {
   ],
   snowball: { extra: 200, months: 29, debtFree: "Jun 2028", interest: 2061.15 },
   // November and December only. budget and remaining are null when that person has no sub-budget.
+  // Kept so an older fill still shows. The People section below is the shareable view.
   christmasByPerson: [] as { name: string; relationship?: string; spent: number; budget?: number | null; remaining?: number | null }[],
   christmasBudget: null as null | { planned: number; spent: number; remaining: number; unassigned?: number; over_total?: boolean },
+  // Every saved line from person_purchases. Fake placeholder photos only (example.com).
+  personPurchases: [
+    { person: "Riley Sample", year: 2025, item: "Example blocks", amount: 200, date: "12/10/2025", retailer: "Example Marketplace", image: "https://example.com/images/example-blocks.png", productUrl: "https://example.com/shop/example-blocks" },
+    { person: "Avery Sample", year: 2025, item: "Example book", amount: 150, date: "12/10/2025", retailer: "Example Marketplace", image: "https://example.com/images/example-book.png", productUrl: "https://example.com/shop/example-book" },
+    { person: "Jordan Sample", year: 2025, item: "Example scarf", amount: 150, date: "12/10/2025", retailer: "Example Marketplace", image: "https://example.com/images/example-scarf.png", productUrl: "https://example.com/shop/example-scarf" },
+    { person: "Jordan Sample", year: 2026, item: "Example kettle", amount: 21.67, date: "1/8/2026", retailer: "target", image: "https://example.com/images/example-kettle.png", productUrl: "https://example.com/shop/example-kettle" },
+    { person: "Riley Sample", year: 2026, item: "Example mug", amount: 32.5, date: "1/8/2026", retailer: "target", image: "https://example.com/images/example-mug.png", productUrl: "https://example.com/shop/example-mug" },
+  ],
+  // Sub-budget versus spent, one entry per Christmas season. A null budget means no sub-budget.
+  christmasYears: [
+    {
+      year: 2025,
+      planned: 800,
+      spent: 500,
+      remaining: 300,
+      unassigned: 400,
+      overTotal: false,
+      people: [
+        { name: "Riley Sample", relationship: "child", budget: 200, spent: 200, remaining: 0 },
+        { name: "Avery Sample", relationship: "child", budget: 200, spent: 150, remaining: 50 },
+        { name: "Jordan Sample", relationship: "partner", budget: null as number | null, spent: 150, remaining: null as number | null },
+      ],
+    },
+  ],
 };
 
 const money = (n: number) => (n < 0 ? "-" : "") + "$" + Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 });
@@ -46,6 +71,9 @@ export default function BudgetDashboard() {
   const [billView, setBillView] = useState<"all" | "unpaid" | "paid">("all");
   const [billLayout, setBillLayout] = useState<"list" | "week">("list");
   const [spendView, setSpendView] = useState<"buckets" | "income">("buckets");
+  const [personFilter, setPersonFilter] = useState("all");
+  const [yearFilter, setYearFilter] = useState("all");
+  const [priceView, setPriceView] = useState<"prices" | "gift">("prices");
 
   const incExp = sum(DATA.income.map((i) => i.expected));
   const incRec = sum(DATA.income.map((i) => i.received));
@@ -182,7 +210,78 @@ export default function BudgetDashboard() {
         </Section>
       </Grid>
 
-      {DATA.christmasByPerson.length > 0 && (
+      {(DATA.personPurchases.length > 0 || DATA.christmasYears.length > 0) && (
+        <Section
+          heading="People"
+          caption={priceView === "gift" ? "Prices hidden. This view is safe to share as a gift list." : "Items and Christmas amounts. Share this Page, or switch to Gift list to hide prices."}
+          actions={
+            <>
+              <Segmented
+                value={personFilter}
+                onChange={setPersonFilter}
+                options={[{ value: "all", label: "Everyone" }].concat(
+                  Array.from(new Set(DATA.personPurchases.map((p) => p.person).concat(DATA.christmasYears.flatMap((y) => y.people.map((p) => p.name))))).map((name) => ({ value: name, label: name.split(" ")[0] }))
+                )}
+              />
+              <Segmented
+                value={yearFilter}
+                onChange={setYearFilter}
+                options={[{ value: "all", label: "All years" }].concat(
+                  Array.from(new Set(DATA.personPurchases.map((p) => String(p.year)).concat(DATA.christmasYears.map((y) => String(y.year))))).sort().map((y) => ({ value: y, label: y }))
+                )}
+              />
+              <Segmented
+                value={priceView}
+                onChange={setPriceView}
+                options={[
+                  { value: "prices", label: "Prices" },
+                  { value: "gift", label: "Gift list" },
+                ]}
+              />
+            </>
+          }
+        >
+          {DATA.christmasYears
+            .filter((y) => yearFilter === "all" || String(y.year) === yearFilter)
+            .map((y) => {
+              const people = y.people.filter((p) => personFilter === "all" || p.name === personFilter);
+              if (people.length === 0) return null;
+              return (
+                <Rows key={y.year}>
+                  <Text>
+                    {priceView === "gift"
+                      ? `Christmas ${y.year}. Amounts are hidden.`
+                      : `Christmas ${y.year}: ${money(y.spent)} spent of ${money(y.planned)}, ${money(y.remaining)} left in the total. ${money(y.unassigned)} is not given to a person. Sub-budgets sit inside the total.`}
+                  </Text>
+                  <Table
+                    columns={priceView === "gift" ? ["Person", "Relationship"] : ["Person", "Relationship", "Budget", "Spent", "Left"]}
+                    align={priceView === "gift" ? ["start", "start"] : ["start", "start", "end", "end", "end"]}
+                    rows={people.map((p) =>
+                      priceView === "gift"
+                        ? [p.name, p.relationship || ""]
+                        : [p.name, p.relationship || "", p.budget == null ? "—" : money(p.budget), money(p.spent), p.remaining == null ? "—" : money(p.remaining)]
+                    )}
+                  />
+                </Rows>
+              );
+            })}
+          <Grid columns={3}>
+            {DATA.personPurchases
+              .filter((item) => (personFilter === "all" || item.person === personFilter) && (yearFilter === "all" || String(item.year) === yearFilter))
+              .map((item) => (
+                <Section key={`${item.person}-${item.date}-${item.item}`} heading={item.item} caption={`${item.person.split(" ")[0]} · ${item.retailer} · ${item.date}`}>
+                  {item.image ? <Image src={item.image} alt={item.item} /> : <Text>No photo</Text>}
+                  <Text>
+                    {priceView === "gift" ? "Price hidden" : money(item.amount)}
+                    {item.productUrl ? ` · ${item.productUrl}` : ""}
+                  </Text>
+                </Section>
+              ))}
+          </Grid>
+        </Section>
+      )}
+
+      {DATA.christmasByPerson.length > 0 && DATA.personPurchases.length === 0 && DATA.christmasYears.length === 0 && (
         <Section
           heading="Christmas by person"
           caption={
