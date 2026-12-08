@@ -15,6 +15,8 @@ When you show balances, totals, or a list of bills, charges or transactions in c
 - Subtotals and totals sit under a divider.
 - Optional notes at the bottom, under a divider.
 
+Vendor fill-in and spend-by-vendor use this same receipt. Examples are under Vendors.
+
 Example (made-up names and amounts): a transfer check with open bills.
 
 ```
@@ -65,7 +67,7 @@ Formerly "Daily Transaction Review" (same routine, renamed; the old name is an a
 ### 1. Transactions
 1. **Pull**: sync every `accounts` row with `connected = true` (see Daily sync). Non-connected accounts (cash, CSV-only) are skipped unless the user uploaded a file.
 2. **Queue**: the review covers every row in `needs_review_transactions` (review_status `needs_review` or `skipped`), not just today's import, so missed days and earlier skips are included.
-3. **Never categorize on your own**: do not set `review_status` to `categorized` or `auto_applied`, and do not write `transaction_allocations`, `expense_type`, `category_id` or any match column, until the user picks or types an answer for that transaction. `auto_applied` is a legacy status left in the schema; do not use it. A strong guess (exactly one unpaid `bill_instances` row matching `payee_hint` and amount within tolerance, or any other close match) is only a suggestion: put it first among the options. It is not applied.
+3. **Never categorize on your own**: do not set `review_status` to `categorized` or `auto_applied`, and do not write `transaction_allocations`, `expense_type`, `category_id`, `vendor_id` or any match column, until the user picks or types an answer for that transaction. `auto_applied` is a legacy status left in the schema; do not use it. A strong guess (exactly one unpaid `bill_instances` row matching `payee_hint` and amount within tolerance, a vendor pattern, or any other close match) is only a suggestion: put it first among the options. It is not applied.
 4. **Headline**: say "I found N transactions to review," then show one line per account from `needs_review_by_account` with its count and total (and how many are left over from earlier days) as a chat receipt (Showing numbers in chat). If there are only a few (about 8 or fewer), list every transaction in that receipt (date, description, amount).
 5. **Interview one transaction at a time** for every transaction in the queue, including obvious recurring-bill matches. Each question shows the date, account, description and amount, and offers clickable options, best guess first:
    - `Recurring bill: <name>`
@@ -75,7 +77,8 @@ Formerly "Daily Transaction Review" (same routine, renamed; the old name is an a
    - `Skip for now` (sets `review_status = 'skipped'`; it comes back in the next review)
    - always a custom typed answer (free text, e.g. "transfer to savings" or "refund")
    - for deposits, also offer: `Income: <source>`, `Income: one-off`, `Refund`, `Transfer`
-6. **Write** only after the user picks an option or types an answer for that transaction. Skip for now only sets `review_status = 'skipped'` (see above). Any other answer sets `review_status = 'categorized'` and `reviewed_at`, and becomes `transaction_allocations` rows (one row for a single target, several for a split: `target_type` bill / one_off / bucket / debt with the matching id and amount; buckets get `budget_month`). Also set `transactions.expense_type`, `category_id` and the simple link column, mark bills `cleared`, create a `one_off_bills` row when needed, and add bucket amounts to `budget_months.spent`. Transfers and income don't create allocations; they set `matched_transfer` / `matched_income_event`. For an income pick, create or link an `income_events` row with `transaction_id` and `month`. Never set `review_status = 'auto_applied'`.
+   - the vendor, once per normalized description, on that same question (Vendors). Best guess first: `Vendor: <name>`, `New vendor: <name>` when nothing matches, `No vendor`, and a typed name. Skip the vendor line when `vendor_id` is already set, the description is ignored, or the row is a transfer or income.
+6. **Write** only after the user picks an option or types an answer for that transaction. When the vendor question was part of this transaction and they answered only the category, or only the vendor, ask the missing one before writing either. Skip for now only sets `review_status = 'skipped'` (see above) and does not run the vendor look-back. Any other answer sets `review_status = 'categorized'` and `reviewed_at`, and becomes `transaction_allocations` rows (one row for a single target, several for a split: `target_type` bill / one_off / bucket / debt with the matching id and amount; buckets get `budget_month`). Also set `transactions.expense_type`, `category_id` and the simple link column, mark bills `cleared`, create a `one_off_bills` row when needed, and add bucket amounts to `budget_months.spent`. Transfers and income don't create allocations; they set `matched_transfer` / `matched_income_event`. For an income pick, create or link an `income_events` row with `transaction_id` and `month`. Never set `review_status = 'auto_applied'`. When they also named a vendor, create or reuse it and run `assign_vendor_for_description` (Vendors) so earlier charges with the same description get that vendor. That look-back does not change categories.
 7. **Income suggestions**: if `income_source_suggestions` has rows, ask "This deposit repeats about every N days at about $X. Add it as an income source?" (name, frequency, account) and, only after a yes, link the past deposits.
 8. **Recap**: updated balance for every bucket touched and anything skipped, as a chat receipt when you are showing more than one figure (Showing numbers in chat).
 9. `bank_status` (pending/posted) is shown for information only; pending items can be reviewed too.
@@ -140,7 +143,7 @@ Checks each checking account so a bill doesn't bounce. Read only: it never moves
 3. Grok **confirms** with one question: "Example Dental, $180.00, due 1/25 - save as `One-off bill: Medical`?" with options to fix any field, link it to an existing bill or transaction instead, or cancel.
 4. On yes: upload the file to the `bill-documents` bucket at `<yyyy>/<mm>/<uuid>-<file>` and insert the `documents` row (`doc_type`, `sha256`, `ocr_text`). If the sha256 already exists, reuse that row and say so.
 5. If the bill shows where to pay (a payment URL or a site name, "pay online at ..."), save that on `payment_url` and tell the user it was saved. Do not also write `pay: <url>` into notes. Leave `payment_instructions` empty. Those steps are written the first time Grok actually pays this bill. Ask whether the vendor will charge this bill automatically, and set `autopay` from the answer. Never write a password, PIN, full card number, CVV, one-time code, or security answer into any column or into `ocr_text`. If the photo or the user includes one, leave it out and say it stays in the password manager (for example 1Password).
-6. Create the `one_off_bills` record (or link an existing one, a `bill_instances` row, or a transaction) and set the document's link column. When the photo is a recurring bill, save `payment_url` and `autopay` on `bill_templates`, not on the month's instance. Leave `payment_instructions` empty until a payment is made.
+6. Create the `one_off_bills` record (or link an existing one, a `bill_instances` row, or a transaction) and set the document's link column. When the photo is a recurring bill, save `payment_url` and `autopay` on `bill_templates`, not on the month's instance. Leave `payment_instructions` empty until a payment is made. The payee they just confirmed is the vendor: link `vendor_id` or create the vendor with that display name. A bank-description pattern is added only when they confirm a description, the same way as in Vendors.
 7. Later, to show it, Grok creates a signed URL (valid about 10 minutes) and opens or sends that. Never a public link.
 
 How files get into Storage: the Supabase connector runs SQL but has no Storage upload tool. Use the optional Edge Function in `supabase/functions/bill-documents` (`/upload`, `/signed-url`, protected by a secret you set in Supabase and save in the Grok vault), or upload in the Supabase dashboard (Storage > bill-documents) and let Grok insert the row.
@@ -156,7 +159,91 @@ For each transaction still in review, look for a best guess:
 5. **Buckets**: a charge that fits one spending bucket. Offer `Budget bucket: <name>`.
 6. **Split payments**: one charge that looks like several bills, or a bill plus bucket spending. Offer `Split…`. After the user picks it, ask the parts until they add up to the total.
 
-A guess is never applied on its own, including an exact recurring-bill match. If nothing is close, still ask, with the nearest options first. After the user answers, write as in the Daily huddle **Write** step: set the match columns and `expense_type`, mark a confirmed bill `cleared` with `paid_amount`, `paid_date` and `paid_from`, link or create a `transfers` row for a confirmed transfer, and for a confirmed income pick create or link an `income_events` row and advance `next_expected_date`. For a confirmed split, write `transaction_allocations` and check `allocation_check.unallocated = 0`.
+A guess is never applied on its own, including an exact recurring-bill match. If nothing is close, still ask, with the nearest options first. A vendor pattern is a separate suggestion on the same question (Vendors). It does not choose the category. After the user answers, write as in the Daily huddle **Write** step: set the match columns and `expense_type`, mark a confirmed bill `cleared` with `paid_amount`, `paid_date` and `paid_from`, link or create a `transfers` row for a confirmed transfer, and for a confirmed income pick create or link an `income_events` row and advance `next_expected_date`. For a confirmed split, write `transaction_allocations` and check `allocation_check.unallocated = 0`.
+
+## Vendors
+A vendor is the store or biller a charge came from. `vendors.name` is the display name. `vendor_patterns` holds the bank-description keys that identify it, so one vendor can have several. `transactions.vendor_id` stays empty until the user confirms that vendor for that description.
+
+`vendor_description_key` is the shared normalizer. It lowercases, trims, and drops trailing store numbers, dates and card digits. `EXAMPLE GROCERY 100`, `EXAMPLE GROCERY #204` and `EXAMPLE GROCERY 01/15` are one description: `example grocery`. `EXAMPLE POWER AUTOPAY` stays `example power autopay`. Patterns, suggestions, the history queue and the look-back all use this key, so "the same description" means the same key.
+
+Matching is a suggestion. Call `vendor_suggestions(description)` to build the options. It writes nothing. `sort_rank` 1 is the best guess.
+
+### On a transaction the user is reviewing
+Ask the vendor once per normalized description, on the same question as the category. Skip it when `vendor_id` is already set, the key is in `vendor_description_ignores`, or the row is a transfer or income (including when they pick Transfer, Income or Refund).
+
+Clickable options, best guess first, plus a custom typed name:
+- `New vendor: <name>` when `match_kind` is `new` (no saved pattern; the name is a title-cased guess they can edit before it is saved)
+- `Vendor: <name>` for `exact`, `prefix` and `close` (an existing vendor that looks like this description)
+- `No vendor`
+- always a typed answer
+
+When the vendor question was shown and they answer only the category, or only the vendor, ask the other before writing either. Skip for now does not run the look-back. Transfers and income skip the vendor question, so a category answer on those rows is written on its own.
+
+After they name a vendor:
+1. Typed text that matches an existing vendor name, ignoring case, is that vendor. Otherwise insert a `vendors` row. `id` is `vendor_slug(name)`, or that stem plus `-2`, `-3` when the id is taken. Website, notes or a default category are saved only when they say so.
+2. `select assign_vendor_for_description(vendor_id, description, transaction_id)`. That saves this description as an `exact` pattern when the vendor does not already own the key, and sets `vendor_id` on this row and on earlier rows with the same key and no vendor. It does not overwrite a `vendor_id` someone already set. It does not change category, `expense_type`, `review_status` or any match column. It skips transfers and income. Pass the transaction id so the receipt counts the others as earlier charges. On a history walk, pass null.
+3. Their answer for this one description is the approval for that look-back. Do not ask again for the same key.
+4. If the result is `pattern_owned_by_other_vendor`, change nothing. Tell them which vendor already uses that description and ask once which to keep.
+5. `No vendor` is `select ignore_vendor_description(description)`. Leave `vendor_id` null. Do not fill other rows.
+6. When they confirmed a recurring bill and a vendor, set `bill_templates.vendor_id` if it is null. If the template already points at a different vendor, ask before changing it. A new one-off gets `one_off_bills.vendor_id`. `payee` and `payee_hint` stay as they are.
+7. `default_category_id` is set only when they say that category should be the default for this vendor. It is a suggestion the next time, not an automatic category.
+
+When `filled_past` is greater than 0, say how many earlier transactions were filled in. If you list them, use a chat receipt (Showing numbers in chat): the `listed` rows, and `omitted` is how many more were filled and not listed. Say that categories were left as they were.
+
+Example (made-up names and amounts):
+
+```
+VENDOR FILLED IN
+--------------------------------
+Example Grocery
+3 earlier charges, same description
+01/05  EXAMPLE GROCERY 100       $42.18
+01/11  EXAMPLE GROCERY #204      $63.50
+01/18  EXAMPLE GROCERY 77        $10.00
+--------------------------------
+3 EARLIER CHARGES               $115.68
+Categories were left as they were.
+```
+
+Going forward, a new transaction whose key matches a pattern gets that vendor as the best guess. It is still not written until they confirm. Confirming runs the look-back again, which only fills rows that still have no vendor. A second call is a no-op when everything is already filled.
+
+Spend for a month, when they ask:
+
+`select vendor_name, spend, transactions from vendor_spend_by_month where month = 'YYYY-MM-01' order by spend desc`
+
+`spend` is money out as a positive number. Show it as a chat receipt.
+
+```
+SPEND BY VENDOR, JAN 2026
+--------------------------------
+Example Mortgage             $1,200.00
+Example Power                  $140.00
+Corner Cafe                     $40.90
+--------------------------------
+3 VENDORS                    $1,380.90
+```
+
+### History already in the ledger
+This is the one-time choice after an upgrade to 0.13.0 (docs/updates.md), and after a fresh install only when they imported past transactions so `vendor_review_groups` has rows. A new ledger with no history skips the question.
+
+If `settings` has no `vendors_backfill` key and the view has rows, ask once, with clickable options:
+- `Backfill now`
+- `Let it self-heal`
+
+Save the answer and do not ask this choice again.
+
+```json
+{"mode": "backfill", "status": "in_progress", "asked_at": "2026-12-07T15:00:00Z", "updated_at": "2026-12-07T15:00:00Z", "groups_answered": 0, "transactions_filled": 0}
+```
+
+`insert into settings (key, value) values ('vendors_backfill', '<json>'::jsonb) on conflict (key) do update set value = excluded.value`
+
+- **Let it self-heal**: `mode` `self_heal`, `status` `done`. Do not walk history. Later reviews ask the vendor when a transaction's description has none, and the look-back fills older rows with that same description.
+- **Backfill now**: `mode` `backfill`, `status` `in_progress`. Walk `select * from vendor_review_groups order by transactions desc, spend desc, last_seen desc`. One question per description (most frequent, then most spend), same options as the review, showing the count, the date span, the spend and `latest_description`. One answer runs `assign_vendor_for_description` with a null transaction id, or `ignore_vendor_description`. Then the next group. They can stop anytime: set `status` to `paused` and keep the counters. The rest self-heal later through normal review. If the conversation ends before the queue is empty, set `paused` the same way. When the view is empty, set `status` to `done`.
+- Add 1 to `groups_answered` for each answer. Add `filled_past` to `transactions_filled`, plus 1 when `filled_current` is true.
+- Do not resume a paused walk on your own, and do not start one from the Daily huddle. If they ask to continue, and `mode` is `backfill` with `status` `paused` or `in_progress`, continue from whatever the view still returns. Groups already answered are gone from it.
+- If they chose self-heal and later ask to fill the rest, switch `mode` to `backfill`, set `status` to `in_progress`, and walk. That is them asking. It is not a second prompt of the original choice.
+- The look-back still does not categorize. After a backfill, transactions that are `needs_review` are still asked one at a time for the category. The vendor line can say the vendor already confirmed, and is not a question.
 
 ## Categorizing (asking the user, outside the daily huddle)
 Same rule as the Daily huddle: never categorize a bank transaction yourself, and never set `auto_applied`.
@@ -169,6 +256,7 @@ Same rule as the Daily huddle: never categorize a bank transaction yourself, and
   - `Skip for now`
   - always a custom typed answer
   - `Transfer` / `Income: <source>` / `Refund` when the row is a deposit
+- The vendor is part of that same question, once per normalized description (Vendors): best guess first, close vendors, a new-vendor guess, `No vendor`, and a typed name. Write the vendor only after they answer, then run the look-back. Do not change categories inside the look-back.
 - Write only after the user picks or types an answer: set `review_status = 'categorized'` (or `skipped`), `expense_type`, `category_id`, the link column, and update `budget_months.spent` for buckets.
 - If the user picks a bucket that doesn't exist, ask whether to create it (monthly amount and funding account).
 

@@ -1,4 +1,4 @@
--- FAKE sample data for trying the tracker. Run after all migrations (0001-0009). Every name/amount is invented.
+-- FAKE sample data for trying the tracker. Run after all migrations (0001-0010). Every name/amount is invented.
 insert into public.accounts (id,name,nickname,institution,account_type,last4,mask,kind,owner_name,funding_role) values
  ('chk-bills','Bills checking','Bills checking','Example Community Bank','checking','1111','1111','checking','Alex Sample','bills'),
  ('card-spend','Spending debit card','Spending card','Example Fintech','checking','2222','2222','checking','Alex Sample','spending'),
@@ -31,6 +31,35 @@ update public.bill_templates set
 update public.one_off_bills set
   payment_url = 'https://example.com/pay/dental'
   where id = 'dentist-2026-01';
+
+-- Made-up vendors. Patterns are canonical description keys (see vendor_description_key).
+-- Example Dental has a pattern taken from the sample bill text. Example Grocery is
+-- intentionally not a vendor yet: two charges below share that description and stay
+-- in vendor_review_groups until someone confirms them. The uncategorized transfer
+-- stays in that view too, until it is marked a transfer or "No vendor".
+insert into public.vendors (id, name, website, notes) values
+ ('example-mortgage','Example Mortgage','https://example.com/mortgage',null),
+ ('example-power','Example Power','https://example.com/power','Sample autopay utility'),
+ ('example-isp','Example ISP','https://example.com/pay/internet',null),
+ ('example-ins','Example Insurance',null,null),
+ ('streamco','Streamco','https://example.com/stream',null),
+ ('example-dental','Example Dental','https://example.com/pay/dental',null),
+ ('corner-cafe','Corner Cafe',null,'Sample neighborhood cafe');
+insert into public.vendor_patterns (vendor_id, pattern, match_kind) values
+ ('example-mortgage', public.vendor_description_key('EXAMPLE MORTGAGE'), 'prefix'),
+ ('example-power', public.vendor_description_key('EXAMPLE POWER'), 'prefix'),
+ ('example-power', public.vendor_description_key('EXAMPLE POWER AUTOPAY'), 'exact'),
+ ('example-isp', public.vendor_description_key('EXAMPLE ISP'), 'prefix'),
+ ('example-ins', public.vendor_description_key('EXAMPLE INS'), 'prefix'),
+ ('streamco', public.vendor_description_key('STREAMCO'), 'prefix'),
+ ('example-dental', public.vendor_description_key('EXAMPLE DENTAL'), 'exact'),
+ ('corner-cafe', public.vendor_description_key('CORNER CAFE'), 'exact');
+update public.bill_templates set vendor_id = 'example-mortgage' where id = 'mortgage';
+update public.bill_templates set vendor_id = 'example-power' where id = 'electric';
+update public.bill_templates set vendor_id = 'example-isp' where id = 'internet';
+update public.bill_templates set vendor_id = 'example-ins' where id = 'auto-ins';
+update public.bill_templates set vendor_id = 'streamco' where id = 'streaming';
+update public.one_off_bills set vendor_id = 'example-dental' where id = 'dentist-2026-01';
 insert into public.spending_budgets values ('groceries','Groceries',500,'card-spend',1),('fuel','Fuel',250,'card-spend',2),('dining','Food (eating out)',150,'card-spend',3),('shopping','Shopping',100,'card-spend',4);
 insert into public.budget_months (budget_id,month,planned,spent) values ('groceries','2026-01-01',500,310),('fuel','2026-01-01',250,120),('dining','2026-01-01',150,95),('shopping','2026-01-01',100,40);
 insert into public.transfers values ('budget-2026-01','2026-01-01','chk-bills','card-spend',1000,1000,'2026-01-02',null,'done','Monthly spending budget');
@@ -39,7 +68,10 @@ insert into public.transactions (plaid_id,external_id,account_id,date,amount,des
  ('sample-2','sample-2','chk-bills','2026-01-01',-1200,'EXAMPLE MORTGAGE PMT','Housing','posted'),
  ('sample-3','sample-3','chk-bills','2026-01-02',-1000,'TRANSFER TO SPENDING CARD','Transfer','posted'),
  ('sample-4','sample-4','chk-bills','2026-01-12',-140,'EXAMPLE POWER AUTOPAY','Utilities','posted'),
- ('sample-5','sample-5','chk-bills','2026-01-14',-22.50,'CORNER CAFE','Food (eating out)','pending');
+ ('sample-5','sample-5','chk-bills','2026-01-14',-22.50,'CORNER CAFE','Food (eating out)','pending'),
+ ('sample-7','sample-7','card-spend','2026-01-16',-18.40,'CORNER CAFE #1842',null,'posted'),
+ ('sample-8','sample-8','card-spend','2026-01-04',-42.18,'EXAMPLE GROCERY 100',null,'posted'),
+ ('sample-9','sample-9','card-spend','2026-01-11',-16.40,'EXAMPLE GROCERY #204',null,'posted');
 update public.transactions t set matched_bill_instance=b.id from public.bill_instances b join public.bill_templates bt on bt.id=b.template_id
  where t.description like bt.payee_hint||'%' and b.month='2026-01-01';
 insert into public.debts (snowball_order,name,apr,min_payment,starting_balance,as_of,account_id) values
@@ -50,6 +82,9 @@ insert into public.settings values ('snowball','{"extra_per_month":200}'),('bala
 insert into public.transactions (plaid_id,external_id,account_id,date,amount,description,category,bank_status) values ('sample-6','sample-6','chk-bills','2026-01-02',620,'EXAMPLE EMPLOYER PAYROLL','Income','posted');
 update public.income_events e set transaction_id = t.id from public.transactions t where (e.id,t.external_id) in (('client-a-2026-01','sample-1'),('paycheck-2026-01-02','sample-6'));
 update public.transactions t set expense_type='income', review_status='categorized', matched_income_event=e.id from public.income_events e where e.transaction_id=t.id;
+update public.transactions set vendor_id = 'example-mortgage' where external_id = 'sample-2';
+update public.transactions set vendor_id = 'example-power' where external_id = 'sample-4';
+update public.transactions set vendor_id = 'corner-cafe' where external_id in ('sample-5','sample-7');
 
 -- fake document rows (metadata only; no real files are uploaded)
 insert into public.documents (storage_path,file_name,mime_type,size_bytes,sha256,doc_type,one_off_bill_id,ocr_text,notes) values
