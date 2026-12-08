@@ -1,6 +1,6 @@
 # Database map
 
-Postgres on Supabase, schema `public`. Built by `supabase/migrations/0001`-`0010` in order.
+Postgres on Supabase, schema `public`. Built by `supabase/migrations/0001`-`0011` in order.
 Money: bills, budgets, debts and allocations are positive; in `transactions`, **negative = money out, positive = money in**.
 Months are stored as the first day of the month (`2026-01-01`).
 
@@ -50,6 +50,8 @@ erDiagram
   one_off_bills ||--o{ transaction_allocations : "one_off_bill_id"
   spending_budgets ||--o{ transaction_allocations : "spending_budget_id"
   debts ||--o{ transaction_allocations : "debt_id"
+  people ||--o{ transaction_people : "person_id"
+  transactions ||--o{ transaction_people : "transaction_id"
 ```
 
 ## Tables
@@ -103,7 +105,7 @@ Irregular bills: `id` text PK (e.g. `dentist-2026-01`), `payee`, `vendor_id` -> 
 A one-off has no template, so it has the same three columns: `autopay` (boolean not null, default false), `payment_url` (where to pay) and `payment_instructions` (steps Grok recorded after it paid this bill; empty until then). The same secrecy rule applies: no password, PIN, full card number, CVV, one-time code, or security answer. Migration 0009 copies a single clean `pay: https://...` line from `notes` into `payment_url` and leaves `notes` unchanged. Several links, or a line that is not an http(s) URL, are left for the huddle to ask about.
 
 ### spending_budgets (0001, +FK 0003, +category_id 0004)
-Buckets: `id`, `name`, `monthly_amount`, `funded_by` -> accounts (which account the money comes from), `sort`, `category_id`.
+Buckets: `id`, `name`, `monthly_amount`, `funded_by` -> accounts (which account the money comes from), `sort`, `category_id`. A Christmas bucket created for the season uses `monthly_amount` 0. The season total lives on December's `budget_months.planned`, so later months are not funded for it. A bucket that already had a monthly amount keeps it.
 
 ### budget_months (0001)
 Bucket per month (`unique (budget_id, month)`): `planned`, `spent`. `spent` is maintained by the bot from transactions/allocations tagged to the bucket.
@@ -135,7 +137,30 @@ Every money movement from any source.
 Check `transactions_expense_link_chk`: `recurring_fixed` needs a bill instance, `one_off` a one-off, `budget_bucket` a bucket.
 
 ### transaction_allocations (0005)
-Split one transaction across several targets: `transaction_id`, `target_type` (`bill`, `one_off`, `bucket`, `debt`), exactly one of `bill_instance_id` / `one_off_bill_id` / `spending_budget_id` (+ `budget_month`) / `debt_id`, `amount` > 0, `notes`. Checks enforce exactly one target and that it matches `target_type`. Allocations for a transaction should sum to `abs(amount)`; see `allocation_check`.
+Split one transaction across several targets: `transaction_id`, `target_type` (`bill`, `one_off`, `bucket`, `debt`), exactly one of `bill_instance_id` / `one_off_bill_id` / `spending_budget_id` (+ `budget_month`) / `debt_id`, `amount` > 0, `notes`. Checks enforce exactly one target and that it matches `target_type`. Allocations for a transaction should sum to `abs(amount)`; see `allocation_check`. This table is where the money goes (a bill, a bucket, a debt). Who it was for is `transaction_people` (0011), not a column here. A Christmas charge can be one bucket in this table, or via `matched_budget`, and still be split across several people.
+
+### people (0011)
+Someone a purchase can be for. Any transaction can point at people. The review asks automatically only for Christmas spending.
+
+| Column | Type | Meaning |
+|---|---|---|
+| id | text PK | Short stable id, usually `person_slug(name)` (`jordan-sample`). The bot appends `-2`, `-3` when that id is taken |
+| name | text not null | Display name. Unique ignoring case. Stored trimmed |
+| relationship | text | Optional, in the user's words (partner, child, friend) |
+| notes | text | Optional reminder |
+| active | boolean | False hides the person from review options. Splits already saved stay |
+| created_at | timestamptz | When the row was created |
+
+Deleting a person who still has `transaction_people` rows is refused. Set `active` to false instead.
+
+### transaction_people (0011)
+Who a transaction was for, and how much of it. One row per person per transaction. `amount` is a positive portion of `abs(transactions.amount)`.
+
+When a transaction has any of these rows, the amounts must add up to `abs(transactions.amount)`. That is enforced at commit by a deferred constraint (`enforce_transaction_people_sum`): several inserts in one database transaction can add up together, and a single autocommit insert of one part that is not the whole charge is rejected. `set_transaction_people(transaction_id, splits)` is the call the bot uses. It replaces the whole set in one call, creates a person from a new name in that same call, and rejects a set that does not add up (the new person is rolled back with it). An empty array clears the rows, which means not for anyone specific. One person and no amount means the whole charge.
+
+Zero rows is allowed. The sum is checked at the end of the write, rather than row by row, because a split is several rows and the first row alone is not the whole charge.
+
+These rows do not change `budget_months.spent`. Bucket totals still come from `matched_budget`, `transaction_allocations` and `budget_months`. Adding a person must not insert a second allocation for the same dollars.
 
 ### documents (0008) - bill photos, receipts, statements
 Metadata for files stored in the private Storage bucket `bill-documents` (same Supabase project).
@@ -210,6 +235,25 @@ Key/value JSON: `snowball` -> `{"extra_per_month": 200}`; `balances` -> `{"<acco
 
 `mode` is `backfill` or `self_heal`. `status` is `in_progress`, `paused` or `done`. Missing key means the choice has not been asked. See [workflows.md](workflows.md) (Vendors).
 
+`seasons` (0011, written by `save_christmas_choice`, not by the migration): one entry per season, and under that one entry per year. Christmas is the only season built now. A later season would be another key next to `christmas`.
+
+```json
+{
+  "christmas": {
+    "2026": {
+      "answer": "accepted",
+      "asked_at": "2026-11-27T15:00:00Z",
+      "amount": 800,
+      "bucket_id": "christmas",
+      "category_id": "christmas",
+      "budget_month": "2026-12-01"
+    }
+  }
+}
+```
+
+`answer` is `offered` (the question was asked), `declined`, or `accepted`. `amount` is a whole number of dollars. `amount_skipped: true` means they wanted Christmas tracking and did not name an amount. `kept_existing_monthly_bucket: true` means a Christmas bucket already had a monthly amount, and that amount was left as it is. `christmas_prompt_due(date)` is true only when that date is in the season and this year has none of those three answers. See [workflows.md](workflows.md) (Christmas season).
+
 ## Views
 - **monthly_summary** (0002): one row per month with `income_expected`, `income_banked`, `other_income`, `fixed_planned`, `fixed_paid`, `fixed_left`, `fixed_left_count`, `one_offs_left`, `one_offs_left_count`, `spending_planned`, `spending_spent`.
 - **income** (0007): readable income table over income_events (excluding refunds): `date_received`, `amount`, `source_id`, `source_name`, `kind`, `account_id`, `transaction_id`, `month`, `notes`. Write to `income_events`.
@@ -218,7 +262,10 @@ Key/value JSON: `snowball` -> `{"extra_per_month": 200}`; `balances` -> `{"<acco
 - **registered_accounts** (0003): active accounts; empty = setup not done.
 - **needs_review_transactions** (0006, replaces 0004's uncategorized_transactions): every transaction with review_status `needs_review` or `skipped`, oldest first, including backlog from days the review didn't run.
 - **needs_review_by_account** (0006): count, total, skipped-before count and oldest date per account; drives the review headline.
-- **allocation_check** (0005): split transactions with allocated vs unallocated amount.
+- **allocation_check** (0005): split transactions with allocated vs unallocated amount. Budget splits (bills, buckets, debts), not people.
+- **spend_by_person** (0011): one row per person per month. `spend` is that person's portion of money out. `money_in` is their portion of refunds. `net` is spend minus money in. Transfers and income are excluded. Any transaction with person rows is included, not only Christmas.
+- **christmas_spend_by_person** (0011): the same portions, limited to Christmas spending for one `season_year`. A charge counts when its date is in that season (the day after Thanksgiving through December 31), or it is drawn against the Christmas bucket with an allocation `budget_month` in December of that year, or it is a January charge matched to that bucket (counted in the year before).
+- **person_split_check** (0011): person portions versus the transaction amount. Committed rows have `remainder` 0. A transaction with no person rows is omitted.
 - **vendor_spend_by_month** (0010): one row per vendor per month. `spend` is money out as a positive number, `money_in` is refunds and other money in, `net` is money out minus money in. Transfers and income are excluded. Pending charges are included (the same row once it posts). Rows with no `vendor_id` are omitted.
 - **vendor_review_groups** (0010): one row per normalized description that still has transactions with no vendor. Columns: `description_key`, `latest_description`, `transactions`, `needs_review`, `first_seen`, `last_seen`, `spend`. Transfers, income and ignored descriptions are omitted. `select * from vendor_review_groups order by transactions desc, spend desc, last_seen desc` is the history-walk order (most frequent, then most spend). One answer covers every transaction in the group.
 
@@ -230,11 +277,21 @@ Key/value JSON: `snowball` -> `{"extra_per_month": 200}`; `balances` -> `{"<acco
 - **vendor_suggestions(description)** (0010): read-only guesses. Rows are `vendor_id`, `vendor_name`, `match_kind` (`exact`, `prefix`, `close`, `new`), `pattern`, `sort_rank`. Rank 1 is the best guess. `new` is a title-cased name and only appears when no pattern matched; it is not a vendor row until the user confirms it. `close` is an existing vendor whose name sits on a word boundary inside the key, or the other way around. Writes nothing.
 - **assign_vendor_for_description(vendor_id, description, transaction_id default null) returns jsonb** (0010): run only after the user names the vendor for that description. Saves an `exact` pattern when this vendor does not already own that key, and sets `vendor_id` on transactions with the same key and no vendor yet. Does not overwrite a `vendor_id`, and does not change category, `expense_type`, `review_status` or any match column. Skips transfers and income. `transaction_id`, when passed, is the row just answered: it is filled too and reported as `filled_current` rather than `filled_past`. The jsonb includes `ok`, `description_key`, `pattern_added`, `filled_past`, `filled_current`, `net_past`, `listed` (up to 8 earlier rows) and `omitted`. A second call fills 0 rows. `pattern_owned_by_other_vendor` means another vendor already has that key; nothing is changed.
 - **ignore_vendor_description(description) returns jsonb** (0010): remember this description is not a vendor. Does not change transactions.
-- **dashboard_snapshot(p_month date) returns jsonb** (0002, bills extended 0009, vendors 0010): everything the report templates need for one month: `month`, `summary`, `balances`, `snowball`, `income_sources`, `income_events`, `bills` (instances joined to templates, including `autopay`, `payment_url`, `payment_instructions`, `vendor_id` and `vendor` from the template), `one_offs` (this month + unpaid older; the whole row, so `vendor_id` is included, plus `vendor` name), `budgets`, `transfers`, `transactions` (matched bill/one-off name, plus `vendor_id` and `vendor`), `vendor_spend` (from `vendor_spend_by_month` for that month), `debts` (with paid to date). Report pages show an Autopay marker only. They do not print the URL, the instructions, or a vendor chart. `vendor` and `vendor_spend` are for a chat receipt when someone asks.
+- **us_thanksgiving(year) returns date** (0011): the 4th Thursday of November.
+- **christmas_season(on_date)** (0011): `season_year`, `thanksgiving`, `starts_on` (the day after Thanksgiving), `ends_on` (December 31), `open`.
+- **christmas_prompt_due(on_date) returns boolean** (0011): true when that date is inside the Christmas season and `settings.seasons.christmas.<year>.answer` is not `offered`, `declined` or `accepted`.
+- **season_christmas_ids()** (0011): the Christmas `bucket_id` and `category_id` from the latest year that recorded them. Both default to `christmas`.
+- **person_slug(name) returns text** (0011): id stem (`Jordan Sample` -> `jordan-sample`).
+- **set_transaction_people(transaction_id, splits jsonb) returns jsonb** (0011): replace who a transaction is for. Each element is `{person_id}` or `{name, relationship, notes}` plus `amount`. Amounts must sum to `abs(transaction amount)`. `[]` clears the split. One person and no amount uses the whole charge. Does not change category, vendor, allocations or `budget_months.spent`.
+- **transaction_is_christmas(transaction_id) returns boolean** (0011): true when the row is categorized as Christmas or drawn against the Christmas bucket. Transfers and income are excluded. The review asks from the user's pick before the row is written; this function is for rows already saved and for the season views.
+- **save_christmas_choice(answer, on_date, amount default null, funded_by default null, amount_skipped default false) returns jsonb** (0011): save this year's answer. `accepted` with a positive whole-dollar amount creates the Christmas category if needed and a spending bucket with `monthly_amount` 0, and sets December `budget_months.planned` to that amount (spent is left as it is). An existing bucket whose `monthly_amount` is not 0 is not changed (`kept_existing_monthly_bucket`). Declining does not delete a bucket. `offered` does not downgrade an answer already saved for that year.
+- **enforce_transaction_people_sum()** (0011): deferred trigger function behind the sum rule.
+- **dashboard_snapshot(p_month date) returns jsonb** (0002, bills extended 0009, vendors 0010, Christmas 0011): everything the report templates need for one month: `month`, `summary`, `balances`, `snowball`, `income_sources`, `income_events`, `bills` (instances joined to templates, including `autopay`, `payment_url`, `payment_instructions`, `vendor_id` and `vendor` from the template), `one_offs` (this month + unpaid older; the whole row, so `vendor_id` is included, plus `vendor` name), `budgets`, `transfers`, `transactions` (matched bill/one-off name, plus `vendor_id` and `vendor`), `vendor_spend` (from `vendor_spend_by_month` for that month), `debts` (with paid to date). Report pages show an Autopay marker only. They do not print the URL, the instructions, or a vendor chart. `vendor` and `vendor_spend` are for a chat receipt when someone asks. `christmas_by_person` is the season's spend by person. It is filled for November and December and is `[]` in other months. Pages show it only when it has rows.
 
 ## How the pieces work
 - **Bills -> instances**: templates are the plan; at month rollover the bot inserts one `bill_instances` row per active template (`amount = default_amount`, `due_date` from `due_day`). Autopay, where to pay, and any steps Grok has recorded stay on the template. Matching a transaction sets `matched_bill_instance` and moves the instance to `cleared`. An autopay bill still goes unpaid -> cleared when the draft posts; the user does not pay it by hand.
-- **Transactions -> categories/buckets**: each transaction gets an `expense_type`, a `category_id`, and the matching link. Bucket spends add to `budget_months.spent` for that month. `vendor_id` is separate: it is set only after the user confirms the vendor for that description, then copied onto other rows with the same normalized description and no vendor yet. Categories are not part of that copy.
+- **Transactions -> categories/buckets**: each transaction gets an `expense_type`, a `category_id`, and the matching link. Bucket spends add to `budget_months.spent` for that month, once. `vendor_id` is separate: it is set only after the user confirms the vendor for that description, then copied onto other rows with the same normalized description and no vendor yet. Categories are not part of that copy. Person rows are separate again: they do not add to `budget_months.spent`.
+- **Christmas bucket**: `monthly_amount` is 0. December of that season holds `planned` = the whole-dollar amount they named. Other months do not get a $0 row for it. A bucket that already had a non-zero monthly amount keeps that amount and the usual rollover. The set-aside formula is unchanged. It reads `planned` and `spent` the same way it always has.
 - **Vendors -> patterns**: a confirmed description becomes an `exact` pattern. A bill's `payee_hint`, when the user confirms the bill, can also be a `prefix` pattern on that vendor. Suggestions use both. The look-back assigns only the exact key the user just confirmed.
 - **Transfers**: own-account moves get `expense_type = 'transfer'` and `matched_transfer`, and are excluded from spending totals. Credit-card payments from checking are transfers too (the card purchases are what count).
 - **Debts**: payments go in `debt_payments` (or an allocation with `target_type = 'debt'`); the generator simulates snowball (by `snowball_order`) and avalanche (by APR) with `settings.snowball.extra_per_month`.

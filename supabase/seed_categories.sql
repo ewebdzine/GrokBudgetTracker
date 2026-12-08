@@ -47,6 +47,7 @@ insert into public.categories (id,name,parent_group,default_expense_type,sort) v
  ('home-improvement','Home improvement & decor','Household','one_off',570),
  ('giving','Charitable giving / tithe','Giving','recurring_fixed',575),
  ('holidays','Holidays & celebrations','Seasonal','budget_bucket',580),
+ ('christmas','Christmas','Seasonal','budget_bucket',582),
  ('travel','Travel & vacation','Goals','budget_bucket',585),
  ('hobbies','Hobbies','Lifestyle','budget_bucket',590),
  ('personal-spending','Personal spending money ("fun money")','Lifestyle','budget_bucket',595),

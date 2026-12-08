@@ -1,6 +1,9 @@
 # Daily-use prompts
 - "Sync my accounts and review new transactions with me, one at a time."
 - "How much did I spend at each vendor in January?"
+- "Who did I buy Christmas gifts for this year?"
+- "Split that $500 marketplace charge: $200 for Riley, $150 for Avery, $150 for Jordan."
+- "Add a person: Riley Sample, my kid."
 - "Those grocery charges are all Example Grocery." (the bot asks once for that description, then fills in the earlier matches)
 - "What's left to pay this month, and what will be left in my bills account?"
 - "Log a one-off: <payee> $<amount> due the <day>." (attach a photo of the bill if you have one; the bot asks whether the vendor bills it automatically and where to pay)

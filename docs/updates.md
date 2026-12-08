@@ -4,7 +4,7 @@ How the Finance bot checks for a newer GrokBudgetTracker and helps the user upda
 
 ## Where versions live
 - **Installed version**: recorded at install in your memory/setup notes as `GrokBudgetTracker installed version: X.Y.Z` (ONBOARDING step 9). Also kept in the `settings` row `grokbudgettracker` (`{"version": "X.Y.Z"}`) if the user has it. If neither exists, ask the user once which version they installed (or treat it as `0.0.0` and say so).
-- **Latest version**: `https://raw.githubusercontent.com/ewebdzine/GrokBudgetTracker/main/VERSION` (one semver line, e.g. `0.13.0`).
+- **Latest version**: `https://raw.githubusercontent.com/ewebdzine/GrokBudgetTracker/main/VERSION` (one semver line, e.g. `0.14.0`).
 - **What changed**: `https://raw.githubusercontent.com/ewebdzine/GrokBudgetTracker/main/CHANGELOG.md`, one `## X.Y.Z - date` heading per release.
 
 ## Check
@@ -27,6 +27,13 @@ Send one short message in plain words:
 2. **Templates, prompts and docs**: re-pull them from `raw.githubusercontent.com/ewebdzine/GrokBudgetTracker/main/...`. Keep the user's own files: never overwrite `templates/config.json`, their routine times, or anything they customized; if a template they edited changed upstream, show the difference and ask.
 3. **Routines and setup prompt**: if the release changes a routine prompt or the setup rules, show the new text and update only after OK.
 4. **Record**: update the installed version in memory (and the `settings` row if used) to the new version, then confirm in one line what changed.
+
+## Upgrading to 0.14.0 (People and Christmas season)
+- New migration `supabase/migrations/0011_people_and_seasons.sql`. Explain it in plain language, show it, and apply it only after the user says OK. It adds `people` (name, optional relationship and notes, active) and `transaction_people` (who a charge was for, and how much). When a charge has person rows, those amounts must add up to the charge. It also adds the date helpers and `save_christmas_choice` for a once-a-year Christmas offer. It does not assign a person to existing charges, and it does not create a Christmas bucket. Bucket set-aside math is unchanged.
+- Mention this in the update message, before anything is applied: after Thanksgiving, the Daily huddle will offer once to track Christmas spending. If they say yes, it asks once for a whole-dollar amount. If they say no, it does not ask again that season. The answer is saved in `settings` key `seasons`.
+- After 0011 succeeds, do not ask the Christmas question on the spot unless the season is already open and `christmas_prompt_due(current_date)` is true. The Daily huddle asks it then. Optionally ask once whether they want to add people now (name, and a relationship if they offer one). Skip is fine. People can be added later.
+- After OK, replace the Daily huddle prompt, the month-rollover prompt, and the Finance bot setup rules from docs/routines.md and prompts/finance-bot-setup.md. A new Christmas bucket has `monthly_amount` 0. The amount they named is December's planned total. A Christmas bucket that already has a monthly amount is left as it is.
+- In November and December, when `christmas_by_person` has rows, the dashboard Page and the Where the Money Went PDF can show a short list by person. Other months leave that section out.
 
 ## Upgrading to 0.13.0 (Vendors)
 - New migration `supabase/migrations/0010_vendors.sql`. Explain it in plain language, show it, and apply it only after the user says OK. It adds a `vendors` table (display name, optional default category, website, notes, active), `vendor_patterns` for the bank descriptions that identify a vendor, and an optional `vendor_id` on `transactions`, `bill_templates` and `one_off_bills`. It can create vendors from existing bill `payee_hint` values and one-off payees only where that is unambiguous. It does not assign a vendor on everyday bank transactions, and it does not change categories, notes, payee or `payee_hint`.

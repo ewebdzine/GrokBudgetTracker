@@ -34,6 +34,8 @@ const DATA = {
     { order: 3, name: "Auto loan", apr: 6.9, min: 320, balance: 11000, clears: "Jun 2028" },
   ],
   snowball: { extra: 200, months: 29, debtFree: "Jun 2028", interest: 2061.15 },
+  // November and December only, from dashboard_snapshot christmas_by_person. Empty otherwise; the section is omitted.
+  christmasByPerson: [] as { name: string; relationship?: string; spent: number }[],
 };
 
 const money = (n: number) => (n < 0 ? "-" : "") + "$" + Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 });
@@ -178,6 +180,16 @@ export default function BudgetDashboard() {
           />
         </Section>
       </Grid>
+
+      {DATA.christmasByPerson.length > 0 && (
+        <Section heading="Christmas by person" caption={`${DATA.month} · season total, day after Thanksgiving through December`}>
+          <Table
+            columns={["Person", "Relationship", "Spent"]}
+            align={["start", "start", "end"]}
+            rows={DATA.christmasByPerson.map((p) => [p.name, p.relationship || "", money(p.spent)])}
+          />
+        </Section>
+      )}
 
       <Callout tone="info" lead="Printable version">
         <Text>Ask Grok for this month's PDFs (Monthly Budget Plan and Where the Money Went) to print or file.</Text>
