@@ -4,7 +4,7 @@ How the Finance bot checks for a newer GrokBudgetTracker and helps the user upda
 
 ## Where versions live
 - **Installed version**: recorded at install in your memory/setup notes as `GrokBudgetTracker installed version: X.Y.Z` (ONBOARDING step 9). Also kept in the `settings` row `grokbudgettracker` (`{"version": "X.Y.Z"}`) if the user has it. If neither exists, ask the user once which version they installed (or treat it as `0.0.0` and say so).
-- **Latest version**: `https://raw.githubusercontent.com/ewebdzine/GrokBudgetTracker/main/VERSION` (one semver line, e.g. `0.15.0`).
+- **Latest version**: `https://raw.githubusercontent.com/ewebdzine/GrokBudgetTracker/main/VERSION` (one semver line, e.g. `0.15.1`).
 - **What changed**: `https://raw.githubusercontent.com/ewebdzine/GrokBudgetTracker/main/CHANGELOG.md`, one `## X.Y.Z - date` heading per release.
 
 ## Check
@@ -27,6 +27,10 @@ Send one short message in plain words:
 2. **Templates, prompts and docs**: re-pull them from `raw.githubusercontent.com/ewebdzine/GrokBudgetTracker/main/...`. Keep the user's own files: never overwrite `templates/config.json`, their routine times, or anything they customized; if a template they edited changed upstream, show the difference and ask.
 3. **Routines and setup prompt**: if the release changes a routine prompt or the setup rules, show the new text and update only after OK.
 4. **Record**: update the installed version in memory (and the `settings` row if used) to the new version, then confirm in one line what changed.
+
+## Upgrading to 0.15.1 (Who's it for is a multi-select)
+- No migration. After they say OK, replace the Daily huddle prompt and the Finance bot setup rules from docs/routines.md and prompts/finance-bot-setup.md.
+- The Christmas bucket question is a Yes/No select. Who a charge is for is one multi-select card: one person gets the whole charge, and two or more people is the split. There is no separate split option. A found receipt then asks item by item, limited to the people they picked, including "Shared between them". No receipt asks the amounts, with "Split evenly" first, until the remainder is $0.00.
 
 ## Upgrading to 0.15.0 (Connections and order items)
 - New migration `supabase/migrations/0012_connections_and_order_items.sql`. Explain it, show it, and apply it only after the user says OK. It adds `order_items` and `person_purchases`, and widens `transactions.source` with `x_money`, `robinhood`, `webull`, and `browser`. It does not categorize existing charges and it does not assign a person. `settings.connections` is written later, when they answer, by `save_connection_choice`.

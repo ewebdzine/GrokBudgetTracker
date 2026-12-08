@@ -117,8 +117,9 @@ insert into public.transactions (plaid_id, external_id, account_id, date, amount
 select public.set_transaction_people(
   (select id from public.transactions where external_id = 'sample-5'),
   '[{"person_id":"jordan-sample","amount":22.50}]'::jsonb);
--- The $500 marketplace charge is three made-up gifts. The line amounts are the
--- person split. Placeholder photos only (example.com). No real product images.
+-- The $500 marketplace charge is three made-up gifts. In review this is a
+-- multi-select of Riley, Avery, and Jordan, then one item card each (blocks,
+-- book, scarf). No line is shared. Placeholder photos only (example.com).
 select public.save_order_items(
   (select id from public.transactions where external_id = 'sample-10'),
   'example-marketplace-1000',
@@ -152,6 +153,8 @@ insert into public.transactions (plaid_id, external_id, account_id, date, amount
 
 -- January Target charge, already reviewed. Tax, shipping, and a discount are
 -- spread across two made-up items so the lines equal $54.17. Not Christmas.
+-- In review this is a multi-select of Jordan and Riley, then the kettle card
+-- for Jordan and the mug card for Riley. Neither line is shared.
 insert into public.transactions (plaid_id, external_id, account_id, date, amount, description, category, category_id, expense_type, matched_budget, bank_status, review_status) values
  ('sample-12','sample-12','card-spend','2026-01-08',-54.17,'TARGET.COM EXAMPLE','Shopping','shopping','budget_bucket','shopping','posted','categorized');
 select public.save_order_items(
