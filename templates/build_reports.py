@@ -113,10 +113,25 @@ bud_rows=''.join(f'<div class="brow"><div class="bn">{E(b["name"])}</div><div cl
 xmas=S.get('christmas_by_person') or []
 xmas_html=''
 if xmas:
-    xrows=''.join(f'<div class="row"><div class="nm">{E(r.get("name") or "")}<div class="sub">{E(r.get("relationship") or "Christmas season")}</div></div><div class="amt">{m(r.get("spend") or 0, True)}</div></div>' for r in xmas)
-    xtot=sum((r.get('spend') or 0) for r in xmas)
-    xyear=xmas[0].get('season_year') or ''
-    xmas_html=f'<div class="sec"><div class="sh"><div><h2>Christmas by person</h2><div class="mut">Season {xyear} · day after Thanksgiving through December</div></div></div>{xrows}<div class="note">{m(xtot, True)} across {len(xmas)} {"person" if len(xmas)==1 else "people"}</div></div>'
+    def xsub(r):
+        rel=r.get('relationship') or ''
+        if r.get('budget') is None:
+            bit='no sub-budget'
+        else:
+            bit=f'{m(r.get("budget"), True)} budget · {m(r.get("remaining"), True)} left'
+        return (rel+' · ' if rel else '')+bit
+    xrows=''.join(f'<div class="row"><div class="nm">{E(r.get("name") or "")}<div class="sub">{E(xsub(r))}</div></div><div class="amt">{m(r.get("spend") or 0, True)}</div></div>' for r in xmas)
+    cb=S.get('christmas_budget') or {}
+    xyear=(cb.get('season_year') if cb else None) or xmas[0].get('season_year') or ''
+    if cb.get('planned') is not None:
+        note=f'Total {m(cb.get("planned"), True)} · spent {m(cb.get("spent") or 0, True)} · {m(cb.get("remaining") or 0, True)} left'
+        if cb.get('over_total'):
+            note+=' · sub-budgets are over the total'
+        elif cb.get('unassigned') is not None:
+            note+=f' · {m(cb.get("unassigned"), True)} of the total not given to a person'
+    else:
+        note=f'{m(sum((r.get("spend") or 0) for r in xmas), True)} across {len(xmas)} {"person" if len(xmas)==1 else "people"}'
+    xmas_html=f'<div class="sec"><div class="sh"><div><h2>Christmas by person</h2><div class="mut">Season {xyear} · amounts sit inside the Christmas total</div></div></div>{xrows}<div class="note">{note}</div></div>'
 tx_rows=''.join(f'<tr class="{"pend" if t[3] else ""}"><td class="mono">{D(t[0]).strftime("%-m/%-d")}</td><td>{E(t[5])}{" <span class=tag>PENDING</span>" if t[3] else ""}</td><td class="mut">{E(t[2] and "✓ "+t[2] or (t[4] or ""))}</td><td class="mono {"pos" if t[1]>0 else ""}">{m(t[1],True)}</td></tr>' for t in S['transactions'])
 # SVG chart
 ser=SB['series']; W,H=520,120; mx=max(ser)
@@ -309,9 +324,17 @@ st.append(KeepTogether(table(['Bill','Due','Amount','Paid'],ob,[4.3,0.7,1.1,0.9]
 st.append(Paragraph('3. Spending budget',H2))
 st.append(KeepTogether(table(['Category','Budget','Actual'],sbody,[3.6,1.6,1.8],right=(1,2))))
 if S.get('christmas_by_person'):
-    xb=[[r.get('name') or '', r.get('relationship') or '', m(r.get('spend') or 0, True)] for r in S['christmas_by_person']]
-    xb.append(['Total','',m(sum((r.get('spend') or 0) for r in S['christmas_by_person']), True)])
-    st.append(KeepTogether([Paragraph('Christmas by person',H2),Paragraph('This season, from the day after Thanksgiving through December.',N),table(['Person','Relationship','Spent'],xb,[3.2,2.0,1.8],right=(2,))]))
+    def xcell(r, key):
+        if r.get('budget') is None and key in ('budget','remaining'): return '—'
+        return m(r.get(key) or 0, True)
+    xb=[[r.get('name') or '', r.get('relationship') or '', xcell(r,'budget'), m(r.get('spend') or 0, True), xcell(r,'remaining')] for r in S['christmas_by_person']]
+    cb=S.get('christmas_budget') or {}
+    if cb.get('planned') is not None:
+        xb.append(['Christmas total','', '', m(cb.get('spent') or 0, True), m(cb.get('remaining') or 0, True)])
+    cap='Each sub-budget sits inside the Christmas total. A dash means that person has no sub-budget. Their spending still counts toward the total.'
+    if cb.get('over_total'):
+        cap+=' Sub-budgets add up to more than the total. The total is unchanged.'
+    st.append(KeepTogether([Paragraph('Christmas by person',H2),Paragraph(cap,N),table(['Person','Relationship','Budget','Spent','Left'],xb,[2.2,1.5,1.1,1.1,1.1],right=(2,3,4))]))
 cat=defaultdict(float)
 for t in posted:
     if t[1]<0 and not t[2] and t not in own and t not in card_pay: cat[(t[4] or 'Uncategorized').split(' (')[0]]+=-t[1]

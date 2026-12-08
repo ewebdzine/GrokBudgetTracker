@@ -9,6 +9,22 @@ select jsonb_build_object(
       'name',    s.name,
       'planned', m.planned,
       'spent',   m.spent,
+      -- Person amounts inside this bucket for the season year. Empty for a normal
+      -- monthly bucket, and for a Christmas bucket outside November and December.
+      -- budget is null when that person has Christmas spend and no sub-budget.
+      'people', coalesce((
+        select jsonb_agg(jsonb_build_object(
+          'name', st.person_name,
+          'relationship', st.relationship,
+          'budget', st.budget,
+          'spent', st.spend,
+          'remaining', st.remaining
+        ) order by st.person_name)
+        from public.christmas_person_status st
+        where st.bucket_id = s.id
+          and st.season_year = extract(year from m.month)::integer
+          and extract(month from m.month)::integer in (11, 12)
+      ), '[]'::jsonb),
       -- every expense allocated to this bucket for the month (1st to last day), oldest first
       'expenses', coalesce((select jsonb_agg(jsonb_build_array(coalesce(t.description, 'Transaction'), a.amount, t.date) order by t.date, t.id)
                             from public.transaction_allocations a

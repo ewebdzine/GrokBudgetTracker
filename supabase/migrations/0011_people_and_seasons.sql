@@ -23,6 +23,8 @@
 -- year to the answer for that year, so a later season can be another key. This
 -- migration does not write that settings row and does not create a Christmas bucket.
 -- The bot does that, after a yes, with save_christmas_choice.
+-- christmas_person_budgets is an optional per-person amount inside that bucket
+-- for one year. Those amounts are a slice of the year total. They do not add to it.
 
 -- 4th Thursday of November. 2024-11-28, 2025-11-27, 2026-11-26, 2027-11-25.
 create or replace function public.us_thanksgiving(p_year integer)
@@ -231,6 +233,38 @@ alter table public.people enable row level security;
 alter table public.transaction_people enable row level security;
 revoke all on public.people from anon, authenticated;
 revoke all on public.transaction_people from anon, authenticated;
+
+-- A person's own amount inside one Christmas bucket for one season year.
+-- This is a slice of that year's Christmas total. It does not raise the total.
+-- A person with no row has no sub-budget. Their Christmas spending still counts
+-- toward the total, and so does spending that is not assigned to anyone.
+create table if not exists public.christmas_person_budgets (
+  person_id text not null references public.people(id) on update cascade on delete restrict,
+  season_year integer not null,
+  bucket_id text not null references public.spending_budgets(id) on update cascade on delete cascade,
+  amount numeric(12,2) not null check (amount > 0),
+  created_at timestamptz not null default now(),
+  primary key (person_id, season_year, bucket_id)
+);
+
+comment on table public.christmas_person_budgets is
+  'Optional per-person amount inside a Christmas bucket for one season year. The sum of these amounts is a slice of the year total. It never adds to budget_months.planned. Missing row means that person has no sub-budget.';
+comment on column public.christmas_person_budgets.person_id is
+  'Person this sub-budget is for.';
+comment on column public.christmas_person_budgets.season_year is
+  'Calendar year of the Christmas season (the year of Thanksgiving).';
+comment on column public.christmas_person_budgets.bucket_id is
+  'The Christmas spending bucket this amount sits inside.';
+comment on column public.christmas_person_budgets.amount is
+  'Positive dollars for this person this season. Not added to the Christmas total.';
+comment on column public.christmas_person_budgets.created_at is
+  'When this sub-budget was saved.';
+
+create index if not exists christmas_person_budgets_bucket_idx
+  on public.christmas_person_budgets (bucket_id, season_year);
+
+alter table public.christmas_person_budgets enable row level security;
+revoke all on public.christmas_person_budgets from anon, authenticated;
 
 -- Checked at commit, so several inserts in one transaction can add up together.
 -- An autocommit insert of a single part that is not the whole amount is rejected.
@@ -749,39 +783,46 @@ comment on view public.spend_by_person is
 
 revoke all on public.spend_by_person from anon, authenticated;
 
--- Christmas season only. Season year Y includes a Christmas charge dated from the
--- day after Thanksgiving Y through December 31 Y, a charge drawn against the
--- Christmas bucket with an allocation budget_month in December Y, and a January
--- charge matched to that bucket (a gift that posted after Christmas), counted in Y-1.
+-- One row per Christmas transaction, with its season year. A charge with no
+-- person rows is included, so the season total can count spending that was not
+-- assigned to anyone. Season year Y: date in the season, a December bucket
+-- allocation, or a January charge matched to the Christmas bucket (year Y-1).
+create or replace view public.christmas_transactions
+with (security_invoker = true) as
+select
+  t.id as transaction_id,
+  t.date,
+  t.amount,
+  case
+    when cs.open then cs.season_year
+    when alloc.season_year is not null then alloc.season_year
+    when t.matched_budget = c.bucket_id and extract(month from t.date)::integer = 1
+      then extract(year from t.date)::integer - 1
+    else null
+  end as season_year
+from public.transactions t
+cross join public.season_christmas_ids() c
+left join lateral public.christmas_season(t.date) cs on true
+left join lateral (
+  select extract(year from a.budget_month)::integer as season_year
+  from public.transaction_allocations a
+  where a.transaction_id = t.id
+    and a.target_type = 'bucket'
+    and a.spending_budget_id = c.bucket_id
+    and a.budget_month is not null
+    and extract(month from a.budget_month)::integer = 12
+  order by a.budget_month desc
+  limit 1
+) alloc on true
+where public.transaction_is_christmas(t.id);
+
+comment on view public.christmas_transactions is
+  'Christmas transactions and the season year they count in. Includes charges with no person rows. season_year is null when the charge is Christmas but falls outside a season window and has no December budget month.';
+
+revoke all on public.christmas_transactions from anon, authenticated;
+
 create or replace view public.christmas_spend_by_person
 with (security_invoker = true) as
-with hits as (
-  select
-    t.id as transaction_id,
-    t.amount,
-    case
-      when cs.open then cs.season_year
-      when alloc.season_year is not null then alloc.season_year
-      when t.matched_budget = c.bucket_id and extract(month from t.date)::integer = 1
-        then extract(year from t.date)::integer - 1
-      else null
-    end as season_year
-  from public.transactions t
-  cross join public.season_christmas_ids() c
-  left join lateral public.christmas_season(t.date) cs on true
-  left join lateral (
-    select extract(year from a.budget_month)::integer as season_year
-    from public.transaction_allocations a
-    where a.transaction_id = t.id
-      and a.target_type = 'bucket'
-      and a.spending_budget_id = c.bucket_id
-      and a.budget_month is not null
-      and extract(month from a.budget_month)::integer = 12
-    order by a.budget_month desc
-    limit 1
-  ) alloc on true
-  where public.transaction_is_christmas(t.id)
-)
 select
   h.season_year,
   p.id as person_id,
@@ -795,10 +836,62 @@ select
     - coalesce(sum(tp.amount) filter (where h.amount > 0), 0)
   )::numeric(12,2) as net
 from public.transaction_people tp
-join hits h on h.transaction_id = tp.transaction_id
+join public.christmas_transactions h on h.transaction_id = tp.transaction_id
 join public.people p on p.id = tp.person_id
 where h.season_year is not null
 group by h.season_year, p.id, p.name, p.relationship;
+
+-- The whole Christmas pot for a season, once per charge. Person portions are not
+-- added on top of this. A charge with no person still counts.
+create or replace view public.christmas_season_spend
+with (security_invoker = true) as
+select
+  h.season_year,
+  count(*)::integer as transactions,
+  coalesce(sum(-h.amount) filter (where h.amount < 0), 0)::numeric(12,2) as spend,
+  coalesce(sum(h.amount) filter (where h.amount > 0), 0)::numeric(12,2) as money_in,
+  (
+    coalesce(sum(-h.amount) filter (where h.amount < 0), 0)
+    - coalesce(sum(h.amount) filter (where h.amount > 0), 0)
+  )::numeric(12,2) as net
+from public.christmas_transactions h
+where h.season_year is not null
+group by h.season_year;
+
+comment on view public.christmas_season_spend is
+  'Christmas spending for one season year, each charge once. Includes charges with no person and charges for a person who has no sub-budget.';
+
+revoke all on public.christmas_season_spend from anon, authenticated;
+
+-- Everyone with Christmas spend this season, or a sub-budget, or both.
+-- budget and remaining are null when that person has no sub-budget.
+create or replace view public.christmas_person_status
+with (security_invoker = true) as
+select
+  coalesce(s.season_year, b.season_year) as season_year,
+  coalesce(b.bucket_id, ids.bucket_id) as bucket_id,
+  coalesce(s.person_id, b.person_id) as person_id,
+  coalesce(s.person_name, p.name) as person_name,
+  coalesce(s.relationship, p.relationship) as relationship,
+  b.amount as budget,
+  coalesce(s.transactions, 0)::integer as transactions,
+  coalesce(s.spend, 0)::numeric(12,2) as spend,
+  coalesce(s.money_in, 0)::numeric(12,2) as money_in,
+  coalesce(s.net, 0)::numeric(12,2) as net,
+  case
+    when b.person_id is null then null
+    else (b.amount - coalesce(s.net, 0))::numeric(12,2)
+  end as remaining
+from public.christmas_spend_by_person s
+full join public.christmas_person_budgets b
+  on b.person_id = s.person_id and b.season_year = s.season_year
+left join public.people p on p.id = coalesce(b.person_id, s.person_id)
+cross join public.season_christmas_ids() ids;
+
+comment on view public.christmas_person_status is
+  'Christmas spend and optional sub-budget for each person and season. remaining is null when budget is null. Spend still counts toward the season total either way.';
+
+revoke all on public.christmas_person_status from anon, authenticated;
 
 comment on view public.christmas_spend_by_person is
   'Christmas spending by person for one season year: charges in the season (day after Thanksgiving through December 31), December bucket allocations, and January charges matched to the Christmas bucket (counted in the year before).';
@@ -825,8 +918,301 @@ comment on view public.person_split_check is
 
 revoke all on public.person_split_check from anon, authenticated;
 
--- Snapshot: same shape as 0010, plus christmas_by_person for November and December.
--- Other months get an empty array. Report pages show the list only when it has rows.
+-- Year total is the amount they named (settings), else December planned for the
+-- Christmas bucket. Sub-budgets are not part of this number.
+create or replace function public.christmas_year_total(p_year integer)
+returns numeric
+language sql
+stable
+security invoker
+set search_path = ''
+as $$
+  select coalesce(
+    (
+      select (s.value #>> array['christmas', p_year::text, 'amount'])::numeric(12,2)
+      from public.settings s
+      where s.key = 'seasons'
+        and (s.value #>> array['christmas', p_year::text, 'amount']) ~ '^[0-9]+(\.[0-9]+)?$'
+    ),
+    (
+      select bm.planned
+      from public.budget_months bm
+      cross join public.season_christmas_ids() c
+      where bm.budget_id = c.bucket_id
+        and bm.month = make_date(p_year, 12, 1)
+    ),
+    0
+  )
+$$;
+
+comment on function public.christmas_year_total(integer) is
+  'The Christmas total for a season year. The amount saved for that year, otherwise December planned on the Christmas bucket. Person sub-budgets are not added in.';
+
+-- Totals for the season, and one person when p_person_id is set.
+-- remaining on a person is null when they have no sub-budget.
+-- over_total is true when sub-budgets add up to more than the total. That is a
+-- warning for the bot to say. It does not reject the save.
+create or replace function public.christmas_budget_status(p_year integer, p_person_id text default null)
+returns jsonb
+language plpgsql
+stable
+security invoker
+set search_path = ''
+as $$
+declare
+  v_bucket text;
+  v_planned numeric(12,2);
+  v_spent numeric(12,2);
+  v_in numeric(12,2);
+  v_net numeric(12,2);
+  v_subs numeric(12,2);
+  v_person jsonb;
+begin
+  select c.bucket_id into v_bucket from public.season_christmas_ids() c;
+  v_planned := coalesce(public.christmas_year_total(p_year), 0)::numeric(12,2);
+
+  select coalesce(s.spend, 0), coalesce(s.money_in, 0), coalesce(s.net, 0)
+    into v_spent, v_in, v_net
+  from public.christmas_season_spend s
+  where s.season_year = p_year;
+  v_spent := coalesce(v_spent, 0);
+  v_in := coalesce(v_in, 0);
+  v_net := coalesce(v_net, 0);
+
+  select coalesce(sum(b.amount), 0)::numeric(12,2) into v_subs
+  from public.christmas_person_budgets b
+  where b.season_year = p_year
+    and b.bucket_id = v_bucket;
+
+  if p_person_id is not null then
+    select jsonb_build_object(
+      'person_id', st.person_id,
+      'name', st.person_name,
+      'relationship', st.relationship,
+      'budget', st.budget,
+      'spent', st.spend,
+      'remaining', st.remaining,
+      'has_budget', st.budget is not null
+    )
+    into v_person
+    from public.christmas_person_status st
+    where st.season_year = p_year
+      and st.person_id = p_person_id;
+
+    if v_person is null then
+      select jsonb_build_object(
+        'person_id', p.id,
+        'name', p.name,
+        'relationship', p.relationship,
+        'budget', null,
+        'spent', 0,
+        'remaining', null,
+        'has_budget', false
+      )
+      into v_person
+      from public.people p
+      where p.id = p_person_id;
+    end if;
+  end if;
+
+  return jsonb_build_object(
+    'season_year', p_year,
+    'bucket_id', v_bucket,
+    'planned', v_planned,
+    'spent', v_spent,
+    'money_in', v_in,
+    'remaining', (v_planned - v_net)::numeric(12,2),
+    'sub_budgets', v_subs,
+    'unassigned', (v_planned - v_subs)::numeric(12,2),
+    'over_total', v_subs > v_planned,
+    'over_by', greatest(v_subs - v_planned, 0)::numeric(12,2),
+    'person', v_person
+  );
+end;
+$$;
+
+comment on function public.christmas_budget_status(integer, text) is
+  'Christmas total (planned, spent, remaining) and, when a person id is passed, that person''s sub-budget, spent and remaining. remaining is null when they have no sub-budget. over_total means the sub-budgets add up to more than the total; the total itself is unchanged.';
+
+-- Save one person's sub-budget inside this year's Christmas total.
+-- Does not change the total. A sum of sub-budgets past the total is saved and
+-- reported as over_total so the bot can warn. p_clear removes that person's row.
+create or replace function public.set_christmas_person_budget(
+  p_on date,
+  p_amount numeric,
+  p_person_id text default null,
+  p_name text default null,
+  p_relationship text default null,
+  p_clear boolean default false
+)
+returns jsonb
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+declare
+  v_year integer;
+  v_bucket text;
+  v_person text;
+  v_name text;
+  v_rel text;
+  v_slug text;
+  v_n integer;
+  v_amount numeric(12,2);
+  v_status jsonb;
+  v_lines jsonb;
+begin
+  if p_on is null then
+    raise exception 'christmas_date_required';
+  end if;
+  select cs.season_year into v_year from public.christmas_season(p_on) cs;
+  select c.bucket_id into v_bucket from public.season_christmas_ids() c;
+
+  if not exists (select 1 from public.spending_budgets b where b.id = v_bucket) then
+    raise exception 'christmas_bucket_missing';
+  end if;
+
+  v_person := nullif(btrim(coalesce(p_person_id, '')), '');
+  if v_person is not null then
+    if not exists (select 1 from public.people p where p.id = v_person) then
+      raise exception 'person_not_found';
+    end if;
+  else
+    v_name := btrim(coalesce(p_name, ''));
+    if v_name = '' then
+      raise exception 'person_name_required';
+    end if;
+    select p.id into v_person from public.people p where lower(p.name) = lower(v_name);
+    if v_person is null then
+      v_rel := nullif(btrim(coalesce(p_relationship, '')), '');
+      v_slug := coalesce(public.person_slug(v_name), 'person');
+      v_person := v_slug;
+      v_n := 2;
+      while exists (select 1 from public.people p where p.id = v_person) loop
+        v_person := v_slug || '-' || v_n::text;
+        v_n := v_n + 1;
+      end loop;
+      insert into public.people (id, name, relationship)
+      values (v_person, v_name, v_rel);
+    end if;
+  end if;
+
+  if coalesce(p_clear, false) or p_amount is null then
+    delete from public.christmas_person_budgets
+    where person_id = v_person and season_year = v_year and bucket_id = v_bucket;
+  else
+    if p_amount <= 0 then
+      raise exception 'amount_must_be_positive';
+    end if;
+    v_amount := p_amount::numeric(12,2);
+    insert into public.christmas_person_budgets (person_id, season_year, bucket_id, amount)
+    values (v_person, v_year, v_bucket, v_amount)
+    on conflict (person_id, season_year, bucket_id) do update
+      set amount = excluded.amount;
+  end if;
+
+  v_status := public.christmas_budget_status(v_year, v_person);
+
+  select coalesce(jsonb_agg(jsonb_build_object(
+           'person_id', b.person_id,
+           'name', p.name,
+           'amount', b.amount
+         ) order by p.name), '[]'::jsonb)
+    into v_lines
+  from public.christmas_person_budgets b
+  join public.people p on p.id = b.person_id
+  where b.season_year = v_year and b.bucket_id = v_bucket;
+
+  return v_status || jsonb_build_object(
+    'ok', true,
+    'cleared', coalesce(p_clear, false) or p_amount is null,
+    'lines', v_lines,
+    'warning', case
+      when coalesce((v_status->>'over_total')::boolean, false)
+      then 'Sub-budgets add up to more than the Christmas total. They still sit inside that total. The total is unchanged.'
+      else null
+    end
+  );
+end;
+$$;
+
+comment on function public.set_christmas_person_budget(date, numeric, text, text, text, boolean) is
+  'Set one person''s Christmas sub-budget for the season year of p_on. Does not change the Christmas total or budget_months.planned. Saves the row even when the sub-budgets add up to more than the total, and returns over_total plus a warning. Pass p_clear or a null amount to remove that person''s sub-budget.';
+
+-- Remember that the sub-budget offer was asked, skipped, or finished, so the
+-- huddle does not ask again that season. Does not change the total or the rows.
+create or replace function public.note_christmas_sub_budgets(p_on date, p_status text)
+returns jsonb
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+declare
+  v_year text;
+  v_seasons jsonb;
+  v_christmas jsonb;
+  v_year_obj jsonb;
+begin
+  if p_on is null then
+    raise exception 'christmas_date_required';
+  end if;
+  if p_status is null or p_status not in ('offered', 'declined', 'done') then
+    raise exception 'christmas_sub_budgets_status_invalid';
+  end if;
+  select cs.season_year::text into v_year from public.christmas_season(p_on) cs;
+
+  select s.value into v_seasons from public.settings s where s.key = 'seasons' for update;
+  if v_seasons is null or jsonb_typeof(v_seasons->'christmas') <> 'object' then
+    raise exception 'christmas_year_missing';
+  end if;
+  v_christmas := v_seasons->'christmas';
+  v_year_obj := v_christmas->v_year;
+  if v_year_obj is null or jsonb_typeof(v_year_obj) <> 'object' or v_year_obj->>'answer' is null then
+    raise exception 'christmas_year_missing';
+  end if;
+  v_year_obj := v_year_obj || jsonb_build_object('sub_budgets', p_status);
+  v_christmas := v_christmas || jsonb_build_object(v_year, v_year_obj);
+  v_seasons := jsonb_set(v_seasons, '{christmas}', v_christmas, true);
+  update public.settings set value = v_seasons where key = 'seasons';
+  return jsonb_build_object('ok', true, 'year', v_year::integer, 'sub_budgets', p_status);
+end;
+$$;
+
+comment on function public.note_christmas_sub_budgets(date, text) is
+  'Save sub_budgets on this year''s Christmas settings as offered, declined, or done. Stops the huddle from offering person amounts again that season.';
+
+create or replace function public.christmas_sub_budgets_due(p_on date)
+returns boolean
+language sql
+stable
+strict
+security invoker
+set search_path = ''
+as $$
+  select coalesce(
+    (s.value #>> array['christmas', cs.season_year::text, 'answer']) = 'accepted'
+    and nullif(s.value #>> array['christmas', cs.season_year::text, 'amount'], '') is not null
+    and coalesce(s.value #>> array['christmas', cs.season_year::text, 'sub_budgets'], '')
+        not in ('offered', 'declined', 'done'),
+    false
+  )
+  from public.christmas_season(p_on) cs
+  left join public.settings s on s.key = 'seasons'
+$$;
+
+comment on function public.christmas_sub_budgets_due(date) is
+  'True when this year''s Christmas total is saved and person sub-budgets have not been offered, declined, or finished.';
+
+revoke all on function public.christmas_year_total(integer) from public, anon, authenticated;
+revoke all on function public.christmas_budget_status(integer, text) from public, anon, authenticated;
+revoke all on function public.set_christmas_person_budget(date, numeric, text, text, text, boolean) from public, anon, authenticated;
+revoke all on function public.note_christmas_sub_budgets(date, text) from public, anon, authenticated;
+revoke all on function public.christmas_sub_budgets_due(date) from public, anon, authenticated;
+
+-- Snapshot: same shape as 0010, plus christmas_by_person and christmas_budget
+-- for November and December. Other months get an empty list and a null total.
+-- Report pages show the list only when it has rows. Sub-budgets are inside the
+-- total; they are not extra planned money.
 create or replace function public.dashboard_snapshot(p_month date)
 returns jsonb
 language sql
@@ -879,11 +1265,18 @@ select jsonb_build_object(
       'transactions', c.transactions,
       'spend', c.spend,
       'money_in', c.money_in,
-      'net', c.net
+      'net', c.net,
+      'budget', c.budget,
+      'remaining', c.remaining
     ) order by c.spend desc, c.person_name), '[]'::jsonb)
-    from public.christmas_spend_by_person c
+    from public.christmas_person_status c
     where extract(month from p_month)::integer in (11, 12)
       and c.season_year = extract(year from p_month)::integer),
+ 'christmas_budget', case
+    when extract(month from p_month)::integer in (11, 12)
+    then public.christmas_budget_status(extract(year from p_month)::integer, null)
+    else null
+  end,
  'debts', (select coalesce(jsonb_agg(jsonb_build_object('order',d.snowball_order,'name',d.name,'apr',d.apr,'min',d.min_payment,'start',d.starting_balance,
      'paid',(select coalesce(sum(amount),0) from public.debt_payments p where p.debt_id=d.id)) order by d.snowball_order),'[]') from public.debts d where active)
 );

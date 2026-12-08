@@ -97,8 +97,9 @@ insert into public.documents (storage_path,file_name,mime_type,size_bytes,sha256
 
 -- Made-up people. Jordan is a single-person assignment on the cafe charge (any
 -- transaction can have a person). The $500 marketplace charge is a Christmas
--- split: $200 + $150 + $150. The Christmas bucket's monthly amount is 0 so it
--- is not set aside every month; December 2025 holds the season total.
+-- split: $200 + $150 + $150. The Christmas total is $800 on December 2025.
+-- Riley and Avery each have a $200 sub-budget inside that $800. Jordan does not.
+-- 200 + 200 does not raise the total. $400 of the total is not given to a person.
 insert into public.people (id, name, relationship, notes) values
  ('jordan-sample','Jordan Sample','partner','Made-up sample person'),
  ('riley-sample','Riley Sample','child','Made-up sample person'),
@@ -121,5 +122,7 @@ select public.set_transaction_people(
   '[{"person_id":"riley-sample","amount":200},{"person_id":"avery-sample","amount":150},{"person_id":"jordan-sample","amount":150}]'::jsonb);
 insert into public.settings (key, value) values (
  'seasons',
- '{"christmas":{"2025":{"answer":"accepted","asked_at":"2025-11-28T15:00:00Z","amount":800,"bucket_id":"christmas","category_id":"christmas","budget_month":"2025-12-01"}}}'::jsonb
+ '{"christmas":{"2025":{"answer":"accepted","asked_at":"2025-11-28T15:00:00Z","amount":800,"bucket_id":"christmas","category_id":"christmas","budget_month":"2025-12-01","sub_budgets":"done"}}}'::jsonb
 );
+select public.set_christmas_person_budget(date '2025-12-01', 200, 'riley-sample');
+select public.set_christmas_person_budget(date '2025-12-01', 200, 'avery-sample');

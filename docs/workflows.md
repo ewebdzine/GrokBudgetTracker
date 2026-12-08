@@ -74,6 +74,7 @@ When you send the offer, save it: `select save_christmas_choice('offered', curre
 - If they say yes and then "never mind", save `declined`.
 - A Christmas bucket that already has a monthly amount comes back as `kept_existing_monthly_bucket`. Tell them you left that monthly amount as it is. Do not change it.
 - A new bucket has `monthly_amount` 0. The amount they named is December's `planned` only. Say that in one line: the money is set aside for December, and other months are not funded for Christmas.
+- **Sub-budgets**, in that same conversation, after the total is saved and `christmas_sub_budgets_due(current_date)` is true. Offer once: "Want to give anyone their own amount inside that total?" Options: `Yes, add someone` and `No thanks`. When you ask, `select note_christmas_sub_budgets(current_date, 'offered')`. No thanks is `declined`. Do not ask again that season. Yes walks people one at a time (Sub-budgets, under Christmas season). When they say done, `note_christmas_sub_budgets(current_date, 'done')`.
 - If the huddle would otherwise have been quiet, still send this one offer. After the answer is saved, the quiet rule applies again.
 
 They can bring Christmas up later on their own ("set up Christmas, $800"). That is them asking. Save `accepted` with the amount. It is not a second prompt.
@@ -279,6 +280,40 @@ The bucket is money already set aside, same as every other bucket. What is diffe
 
 `select save_christmas_choice('accepted', current_date, 800, 'card-spend')` is the call. `funded_by` can be omitted; the function uses the spending account, then a checking account.
 
+### Sub-budgets
+After the total is saved, offer once to give people their own amounts inside it. `christmas_sub_budgets_due(current_date)` is that check. A later "give Riley $200 for Christmas" from the user is them asking. It is not a second prompt.
+
+One person at a time. Options are the people already saved, `Add a new person`, and `Done`, plus a typed name. Then ask the amount in one question ("How much of the Christmas total is for Riley?"). Whole dollars are the normal answer. Cents are allowed if they type them.
+
+`select set_christmas_person_budget(current_date, 200, 'riley-sample')` saves it. A new name can be passed instead of an id (`p_name`, and `p_relationship` when they offered one). The call does not change December `planned` or `monthly_amount`.
+
+After each amount, show a chat receipt. The remainder is the total minus the sub-budgets saved so far. It can be what is still not given to anyone.
+
+```
+CHRISTMAS BUDGETS, 2026
+--------------------------------
+Christmas total              $800.00
+Avery Sample                 $200.00
+Riley Sample                 $200.00
+--------------------------------
+GIVEN TO PEOPLE              $400.00
+STILL UNASSIGNED             $400.00
+```
+
+Those names and amounts are made up. Jordan has no line because Jordan has no sub-budget.
+
+If `over_total` is true, still save, and add a warning under the receipt. Do not block and do not shrink the total.
+
+```
+GIVEN TO PEOPLE              $900.00
+OVER THE TOTAL               $100.00
+--------------------------------
+Sub-budgets add up to more than the Christmas total.
+They still sit inside it. The total stays $800.00.
+```
+
+Ask "Anyone else?" until they say done, then `note_christmas_sub_budgets(current_date, 'done')`.
+
 Spend for the season, when they ask who the gifts were for:
 
 `select person_name, relationship, spend from christmas_spend_by_person where season_year = 2026 order by spend desc`
@@ -350,7 +385,26 @@ ASSIGNED                     $500.00
 REMAINDER                      $0.00
 ```
 
-Then write. The call is:
+Then write. After a Christmas person is saved, show where that leaves them and the total. `select christmas_budget_status(<season year>, '<person id>')`.
+
+When they have a sub-budget:
+
+```
+CHRISTMAS, RILEY SAMPLE
+--------------------------------
+This charge                   $80.00
+Spent                        $200.00
+Sub-budget                   $200.00
+Left for Riley                 $0.00
+--------------------------------
+Christmas spent              $500.00
+Christmas total              $800.00
+Left in Christmas            $300.00
+```
+
+When they do not (`has_budget` is false), `remaining` is null. Say there is no sub-budget, and still show their spent amount and the Christmas total. Spending with no person, and spending for a person with no sub-budget, still counts toward the total. A person's sub-budget is not added on top of the total.
+
+The call is:
 
 ```sql
 select set_transaction_people(<transaction id>, '[
@@ -393,7 +447,7 @@ Same rule as the Daily huddle: never categorize a bank transaction yourself, and
 
 ## Showing buckets (charts)
 Whenever the user asks to see their buckets, their budget, how a bucket is doing, or "show me my groceries bucket", use the bucket chart template. Never draw a generic bar or pie chart.
-1. Run `templates/bucket_chart.sql` through the Supabase connector for the month (`:month` = 'YYYY-MM-01'). It returns one JSON `chart` value: each bucket's `planned` and `spent` (`budget_months` + `spending_budgets`) and every bucket expense for the month (`transaction_allocations` with `target_type = 'bucket'`, joined to `transactions`).
+1. Run `templates/bucket_chart.sql` through the Supabase connector for the month (`:month` = 'YYYY-MM-01'). It returns one JSON `chart` value: each bucket's `planned` and `spent` (`budget_months` + `spending_budgets`) and every bucket expense for the month (`transaction_allocations` with `target_type = 'bucket'`, joined to `transactions`). In November and December the Christmas bucket also has `people`: each person's sub-budget, spent, and remaining. `budget` is null when they have no sub-budget. The chart draws those lines under that bucket. Other buckets have an empty `people` list.
 2. Pick the view:
    - **All buckets / "my budget"**: `--view summary`. One card with each bucket's name, "$spent of $planned", a rounded bar and "$X left" or "$X over", plus the month total.
    - **One bucket**: `--view single --bucket "<name>"`. Big "$X left of $Y" (or "$X over the $Y plan"), the bar, then every expense from the 1st to the last day of the month under small grey date headings.
