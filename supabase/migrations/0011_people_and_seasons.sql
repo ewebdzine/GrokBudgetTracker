@@ -1323,6 +1323,181 @@ comment on function public.list_christmas_bucket_people(integer) is
 revoke all on function public.save_christmas_bucket_person(date, text, text, text, numeric) from public, anon, authenticated;
 revoke all on function public.list_christmas_bucket_people(integer) from public, anon, authenticated;
 
+-- Last season's plan and what was actually spent. Read only. The new year's
+-- offer shows this receipt before anything is copied.
+create or replace function public.christmas_last_year(p_on date)
+returns jsonb
+language plpgsql
+stable
+security invoker
+set search_path = ''
+as $$
+declare
+  v_this integer;
+  v_last integer;
+  v_status jsonb;
+  v_people jsonb;
+  v_has boolean;
+begin
+  if p_on is null then
+    raise exception 'christmas_date_required';
+  end if;
+  select cs.season_year into v_this from public.christmas_season(p_on) cs;
+  v_last := v_this - 1;
+  v_status := public.christmas_budget_status(v_last, null);
+  select coalesce(jsonb_agg(jsonb_build_object(
+           'person_id', l.person_id,
+           'name', l.person_name,
+           'relationship', l.relationship,
+           'budget', l.budget,
+           'spent', l.spent,
+           'remaining', l.remaining,
+           'has_budget', l.has_budget
+         ) order by l.person_name), '[]'::jsonb)
+    into v_people
+  from public.list_christmas_bucket_people(v_last) l;
+
+  v_has := coalesce((v_status->>'planned')::numeric, 0) > 0
+        or jsonb_array_length(v_people) > 0
+        or exists (
+          select 1 from public.settings s
+          where s.key = 'seasons'
+            and s.value #>> array['christmas', v_last::text, 'answer'] = 'accepted'
+        );
+
+  return jsonb_build_object(
+    'has_last_year', v_has,
+    'last_year', v_last,
+    'this_year', v_this,
+    'planned', coalesce((v_status->>'planned')::numeric, 0),
+    'spent', coalesce((v_status->>'spent')::numeric, 0),
+    'remaining', coalesce((v_status->>'remaining')::numeric, 0),
+    'people', v_people
+  );
+end;
+$$;
+
+comment on function public.christmas_last_year(date) is
+  'Read-only picture of the previous Christmas season: the total, each person, each sub-budget, and what was spent. Nothing is copied or changed.';
+
+-- Copy last year's total, people, and sub-budgets into this season as new rows.
+-- Last year's rows are not updated or deleted. A second call does not overwrite
+-- people already saved for this year.
+create or replace function public.copy_christmas_from_last_year(p_on date)
+returns jsonb
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+declare
+  v_this integer;
+  v_last integer;
+  v_prior jsonb;
+  v_amount numeric(12,2);
+  v_people integer;
+  v_budgets integer;
+  v_old_people integer;
+  v_old_budgets integer;
+  v_old_planned numeric(12,2);
+begin
+  if p_on is null then
+    raise exception 'christmas_date_required';
+  end if;
+  v_prior := public.christmas_last_year(p_on);
+  if not coalesce((v_prior->>'has_last_year')::boolean, false) then
+    return jsonb_build_object('ok', false, 'reason', 'no_last_year');
+  end if;
+  v_this := (v_prior->>'this_year')::integer;
+  v_last := (v_prior->>'last_year')::integer;
+  v_amount := (v_prior->>'planned')::numeric(12,2);
+  if v_amount is null or v_amount <= 0 then
+    return jsonb_build_object('ok', false, 'reason', 'no_last_year');
+  end if;
+
+  select count(*) into v_old_people from public.christmas_bucket_people where season_year = v_last;
+  select count(*) into v_old_budgets from public.christmas_person_budgets where season_year = v_last;
+  v_old_planned := public.christmas_year_total(v_last);
+
+  if exists (select 1 from public.christmas_bucket_people where season_year = v_this)
+     or exists (select 1 from public.christmas_person_budgets where season_year = v_this) then
+    return public.christmas_budget_status(v_this, null) || jsonb_build_object(
+      'ok', true, 'already_copied', true, 'last_year', v_last, 'this_year', v_this
+    );
+  end if;
+
+  perform public.save_christmas_choice('accepted', p_on, v_amount, null, false);
+
+  insert into public.christmas_bucket_people (person_id, season_year, bucket_id)
+  select person_id, v_this, bucket_id
+  from public.christmas_bucket_people
+  where season_year = v_last
+  on conflict (person_id, season_year, bucket_id) do nothing;
+
+  insert into public.christmas_person_budgets (person_id, season_year, bucket_id, amount)
+  select person_id, v_this, bucket_id, amount
+  from public.christmas_person_budgets
+  where season_year = v_last
+  on conflict (person_id, season_year, bucket_id) do nothing;
+
+  select count(*) into v_people from public.christmas_bucket_people where season_year = v_this;
+  select count(*) into v_budgets from public.christmas_person_budgets where season_year = v_this;
+
+  perform public.note_christmas_sub_budgets(p_on, 'done');
+
+  if (select count(*) from public.christmas_bucket_people where season_year = v_last) <> v_old_people
+     or (select count(*) from public.christmas_person_budgets where season_year = v_last) <> v_old_budgets
+     or public.christmas_year_total(v_last) is distinct from v_old_planned then
+    raise exception 'last_year_was_changed';
+  end if;
+
+  return public.christmas_budget_status(v_this, null) || jsonb_build_object(
+    'ok', true,
+    'already_copied', false,
+    'copied', true,
+    'last_year', v_last,
+    'this_year', v_this,
+    'people_copied', v_people,
+    'budgets_copied', v_budgets
+  );
+end;
+$$;
+
+comment on function public.copy_christmas_from_last_year(date) is
+  'Insert this season''s Christmas total, people, and sub-budgets as new rows copied from the previous season. Does not update or delete the previous season. Does nothing to people already saved for this season.';
+
+-- Drop someone from this season's Christmas list only. Other years stay.
+create or replace function public.remove_christmas_bucket_person(p_on date, p_person_id text)
+returns jsonb
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+declare
+  v_year integer;
+  v_bucket text;
+begin
+  if p_on is null or p_person_id is null or btrim(p_person_id) = '' then
+    raise exception 'person_name_required';
+  end if;
+  select cs.season_year into v_year from public.christmas_season(p_on) cs;
+  select c.bucket_id into v_bucket from public.season_christmas_ids() c;
+  delete from public.christmas_person_budgets
+  where person_id = p_person_id and season_year = v_year and bucket_id = v_bucket;
+  delete from public.christmas_bucket_people
+  where person_id = p_person_id and season_year = v_year and bucket_id = v_bucket;
+  return public.christmas_budget_status(v_year, null) || jsonb_build_object(
+    'ok', true, 'removed', p_person_id, 'season_year', v_year
+  );
+end;
+$$;
+
+comment on function public.remove_christmas_bucket_person(date, text) is
+  'Remove one person from this season''s Christmas list and their sub-budget for this season only. Other seasons, and the people row itself, stay.';
+
+revoke all on function public.christmas_last_year(date) from public, anon, authenticated;
+revoke all on function public.copy_christmas_from_last_year(date) from public, anon, authenticated;
+revoke all on function public.remove_christmas_bucket_person(date, text) from public, anon, authenticated;
+
 -- Remember that the sub-budget offer was asked, skipped, or finished, so the
 -- huddle does not ask again that season. Does not change the total or the rows.
 create or replace function public.note_christmas_sub_budgets(p_on date, p_status text)

@@ -65,12 +65,15 @@ Example Subscription        15.00  due 1/6
 Formerly "Daily Transaction Review" (same routine, renamed; the old name is an alias). The Christmas offer, when it is due, comes first. Then four parts, in order: transactions, bills, buckets, alerts.
 
 ### Seasonal offer
-If `select christmas_prompt_due(current_date)` is true, offer once, before the transaction questions: "Want me to track Christmas spending this year?" Options: `Yes, track Christmas` and `Not this year`, plus a typed answer.
+If `select christmas_prompt_due(current_date)` is true, offer once, before the transaction questions. When you send the offer, save it: `select save_christmas_choice('offered', current_date)`. That is the one ask for this season. The next huddle does not repeat it.
 
-When you send the offer, save it: `select save_christmas_choice('offered', current_date)`. That is the one ask for this season. The next huddle does not repeat it.
+First read `christmas_last_year(current_date)`. When `has_last_year` is true, start from that year. Show the receipt (Starting from last year, below) before they choose. Options: `Keep last year`, `Edit them`, `Start fresh`, and `Not this year`, plus a typed answer.
 
-- **Not this year**: `select save_christmas_choice('declined', current_date)`. Do not ask again until next season. Do not delete a Christmas bucket they already have.
-- **Yes**: ask once for the amount, in whole dollars ("How much do you want to set aside for Christmas?"). Then `select save_christmas_choice('accepted', current_date, <amount>, '<funding account id>')`. The funding account is their spending account when they have one. Cents are refused; ask once more for a whole number, and if they still don't give one, `save_christmas_choice('accepted', current_date, null, null, true)` and stop. Do not ask the amount again that season.
+- **Not this year**: `select save_christmas_choice('declined', current_date)`. Do not ask again until next season. Do not delete a Christmas bucket or last year's rows.
+- **Keep last year**: `select copy_christmas_from_last_year(current_date)`. That writes new rows for this year and leaves last year as it was. Do not ask them to set up people again.
+- **Edit them**: copy first, the same call, then change this year's copy one person at a time (change an amount, remove a person, add a person). Last year's rows stay. When they are done, stop. The copy already marked the people list done.
+- **Start fresh**: do not copy people or sub-budgets. Ask once for a new whole-dollar total and save `accepted` with that amount. Then ask whether to set up people, as in a first year.
+- **First year** (`has_last_year` is false): "Want me to track Christmas spending this year?" Options: `Yes, track Christmas` and `Not this year`. Yes asks once for the amount, in whole dollars. Then `select save_christmas_choice('accepted', current_date, <amount>, '<funding account id>')`. Cents are refused; ask once more for a whole number, and if they still don't give one, `save_christmas_choice('accepted', current_date, null, null, true)` and stop.
 - If they say yes and then "never mind", save `declined`.
 - A Christmas bucket that already has a monthly amount comes back as `kept_existing_monthly_bucket`. Tell them you left that monthly amount as it is. Do not change it.
 - A new bucket has `monthly_amount` 0. The amount they named is December's `planned` only. Say that in one line: the money is set aside for December, and other months are not funded for Christmas.
@@ -279,6 +282,31 @@ The bucket is money already set aside, same as every other bucket. What is diffe
 - If they already had a Christmas bucket with a monthly amount, `save_christmas_choice` leaves `monthly_amount` and the existing `budget_months` rows alone and returns `kept_existing_monthly_bucket`. Tell them that. The weekly set-aside formula is not changed either way. It still reads `planned` and `spent`.
 
 `select save_christmas_choice('accepted', current_date, 800, 'card-spend')` is the call. `funded_by` can be omitted; the function uses the spending account, then a checking account.
+
+### Starting from last year
+When the new season's offer is due and last year has a Christmas plan, show that year before asking them to keep, edit, or start fresh. `christmas_last_year(current_date)` is the receipt. It does not write anything.
+
+```
+LAST CHRISTMAS, 2025
+--------------------------------
+Christmas total              $800.00
+Spent                        $500.00
+Left                         $300.00
+--------------------------------
+Avery Sample                 $200.00  spent $150.00
+Jordan Sample             no amount  spent $150.00
+Riley Sample                 $200.00  spent $200.00
+--------------------------------
+Last year's plan. Nothing copied yet.
+```
+
+Those names and amounts are the made-up sample. Jordan is on the list with no sub-budget, so the amount column says no amount, and the spent column is what was actually assigned.
+
+- **Keep last year** is `copy_christmas_from_last_year(current_date)`. New rows for this year: the same total, the same people, the same sub-budgets. December of this year gets the total. Last year's `christmas_bucket_people`, `christmas_person_budgets`, and December `budget_months` row are not updated.
+- **Edit them** copies first, then one change at a time on this year only. Change an amount with `set_christmas_person_budget` using a date in this season. Remove a person with `remove_christmas_bucket_person(current_date, '<person id>')`, which deletes this year's list row and sub-budget only. Add a person with `save_christmas_bucket_person`. Changing the total is `save_christmas_choice('accepted', current_date, <new amount>)`, which rewrites this December's planned amount and not last December's.
+- **Start fresh** copies nothing. Last year stays. Ask for a new total, then ask whether to set up this year's people.
+
+After a keep or a finished edit, say the new year was copied and last year was left as it was. Show this year's plan as a receipt with no spent yet.
 
 ### People you're buying for
 After the total is saved, ask up front, once: "Want to set up the people you're buying for now?" `christmas_sub_budgets_due(current_date)` is that check. Options: `Yes, add people` and `Not now`, plus a typed answer. When you ask, `note_christmas_sub_budgets(current_date, 'offered')`. Not now is `declined`. Do not ask again that season. A later "add Riley to Christmas" from the user is them asking.

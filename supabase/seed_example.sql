@@ -128,6 +128,8 @@ select public.set_christmas_person_budget(date '2025-12-01', 200, 'riley-sample'
 select public.set_christmas_person_budget(date '2025-12-01', 200, 'avery-sample');
 -- Jordan is on the Christmas list with no sub-budget. The Amazon charge is still
 -- uncategorized, so a huddle during that season would ask about Christmas first.
+-- Next year's offer reads these 2025 rows and, if they keep them, copies them
+-- into 2026. The copy does not change these rows.
 select public.save_christmas_bucket_person(date '2025-12-01', null, 'jordan-sample');
 insert into public.transactions (plaid_id, external_id, account_id, date, amount, description, bank_status, review_status) values
  ('sample-11','sample-11','card-spend','2025-12-16',-86.40,'AMAZON MARKETPLACE','posted','needs_review');

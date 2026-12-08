@@ -4,6 +4,7 @@
 - "Who did I buy Christmas gifts for this year?"
 - "Give Riley $200 of the Christmas total, and Avery $200."
 - "Set up who I'm buying for: Riley, then Avery. That's everyone."
+- "Keep last year's Christmas list for this year."
 - "Split that $500 marketplace charge: $200 for Riley, $150 for Avery, $150 for Jordan."
 - "Add a person: Riley Sample, my kid."
 - "Those grocery charges are all Example Grocery." (the bot asks once for that description, then fills in the earlier matches)
