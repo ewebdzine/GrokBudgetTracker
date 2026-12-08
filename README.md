@@ -12,7 +12,9 @@ A personal **budget + debt-snowball tracker** that runs inside **Grok Bot**, wit
 - **Spending buckets** - monthly budgets (`spending_budgets` + `budget_months`) such as Groceries, Fuel, Dining out, Shopping. Ask "show me my buckets" or "show me my groceries bucket" and Grok replies with a bucket chart ([examples](docs/images/buckets/)).
 - **Expense types** - every transaction is labeled `recurring_fixed`, `one_off`, `budget_bucket`, `transfer` or `income`, and linked to the bill, one-off or bucket it belongs to.
 - **Vendors** - a store or biller (`vendors`) with the bank-description patterns that identify it, so the same place under different description strings is one vendor. Each transaction can link to a vendor. During review Grok suggests the vendor (best guess first) and writes it only after you answer, then fills in older charges with that same description. Spend by vendor is a month view. On upgrade, you choose once whether to walk existing charges or let them fill in as new ones arrive.
-- **People** - family members or gift recipients (`people`). A transaction can be for one person, or split across several, and the parts have to add up to the charge. You can assign a person on any transaction. Grok asks automatically only for Christmas spending.
+- **People** - family members or gift recipients (`people`). A transaction can be for one person, or split across several, and the parts have to add up to the charge. You can assign a person on any transaction. During the Christmas season, a shopping charge is asked about Christmas before it is categorized.
+- **Order items** - for Amazon, Walmart, Target, and Shop orders, Grok looks up the lines (Gmail, then Shop, then the retailer site in the browser only after a yes) and shows shopping product cards. Tax, shipping and discounts are spread across the items so the lines match the charge to the cent. `transaction_people` stays the money split and is kept in step with those lines. The shareable dashboard Page lists them by person, with a Gift list view that hides prices. The monthly PDFs do not.
+- **Connections** - banks, cards, loans and brokerage through the Finance connector (Plaid, read-only); PayPal; X Money (balance and transactions); Robinhood and Webull; Shop; Gmail for order emails. Venmo and Cash App have no connector: CSV, or a browser portal whose login stays in the vault. See [docs/CONNECTIONS.md](docs/CONNECTIONS.md). GrokBudgetTracker does not move money, except a Daily huddle bill payment after a yes.
 - **Christmas season** - after Thanksgiving, Grok offers once to track Christmas spending. You name a whole-dollar amount, once. The Christmas bucket holds that amount in December. Other months are not funded for it. If you say no, it does not ask again until next year. The next year starts from last year's total, people, and what was spent: keep it, edit it, or start fresh, and last year is left as it was. You can then set up the people you're buying for, one at a time, with an optional amount inside that total. Those amounts do not raise it. If they add up to more than the total, Grok warns you and still saves. During the season, a shopping charge is asked first whether it belongs in that bucket, and is not categorized until you answer.
 - **Categories template** - a default category list (`supabase/seed_categories.sql`) you can edit.
 - **Income** - expected sources and actual deposits (`income_sources`, `income_events`); refunds are tracked but not counted as income.
@@ -26,7 +28,7 @@ A personal **budget + debt-snowball tracker** that runs inside **Grok Bot**, wit
 - **Monthly dashboard and PDFs** - `templates/build_reports.py` renders an HTML dashboard, a *Monthly Budget Plan* PDF and a *Where the Money Went* PDF from one JSON snapshot. `templates/build_blank.py` prints blank fill-in-by-pencil versions.
 
 ## What you get
-**Interactive dashboard Page (default).** A Grok Bot Page refreshed each month: headline metrics, bills with status, bucket bars, income expected vs received, the needs-review queue per account, and the debt snowball, with switchable views. See [docs/images/dashboard-page.md](docs/images/dashboard-page.md) and [templates/DASHBOARD.md](templates/DASHBOARD.md).
+**Interactive dashboard Page (default).** A shareable Grok Bot Page refreshed each month: headline metrics, bills with status, bucket bars, income expected vs received, the needs-review queue per account, the debt snowball, and a People section (item cards, Christmas sub-budget versus spent, filters by person and year, and a Gift list toggle that hides prices). Switchable views. Send the Page itself when someone should see it. See [docs/images/dashboard-page.md](docs/images/dashboard-page.md) and [templates/DASHBOARD.md](templates/DASHBOARD.md).
 
 **Monthly Budget calendar Page.** A calendar of the month with a month switch: income and bills on the day they land (paid on the paid date, unpaid on the due date), daily bucket spend, a weekly In / Out / Running column that shades red when the month runs negative, an undated strip, and summary tables. See [templates/MONTHLY_CALENDAR.md](templates/MONTHLY_CALENDAR.md).
 
@@ -53,7 +55,7 @@ Finance connector (Plaid) --daily--> Finance bot --SQL via Supabase connector-->
 Full walkthrough: [ONBOARDING.md](ONBOARDING.md). Short version:
 1. **Create a free Supabase account** at [supabase.com/dashboard/sign-up](https://supabase.com/dashboard/sign-up) and **create one project** (free plan: 500 MB, no automatic backups, pauses after about a week idle; check current pricing for Pro).
 2. **Connect the Supabase connector** in Grok Bot and confirm the bot can list your project.
-3. **Apply the migrations in order** (`supabase/migrations/0001` -> `0011`). Have the bot explain each one and wait for your OK before running it.
+3. **Apply the migrations in order** (`supabase/migrations/0001` -> `0012`). Have the bot explain each one and wait for your OK before running it.
 4. **Load the category template**: `supabase/seed_categories.sql` (edit first if you want).
 5. **Register your bank accounts** (required): one `accounts` row per account; then connect each one through the Finance connector and record its Plaid ids. See ONBOARDING step 5.
 6. **Seed settings**: `settings` rows `snowball` (`{"extra_per_month": 0}`) and `balances` (`{"<account id>": {"available": 0}}`).
@@ -85,6 +87,7 @@ The schema is plain Postgres and documented in [docs/database.md](docs/database.
 | Path | What |
 |---|---|
 | `ONBOARDING.md` | Step-by-step setup, including connecting each bank |
+| `docs/CONNECTIONS.md` | Every read-only source, and browser portals whose logins stay in the vault |
 | `docs/database.md` | Every table, view and function, with an ER diagram |
 | `docs/workflows.md` | Daily sync, transaction interview, chat receipts, month rollover, reports, bot roles |
 | `supabase/migrations/` | Numbered SQL migrations (schema only, no data) |
@@ -92,7 +95,7 @@ The schema is plain Postgres and documented in [docs/database.md](docs/database.
 | `supabase/seed_example.sql` | Fake sample data |
 | `supabase/functions/bill-documents` | Optional Edge Function to upload documents and make signed URLs |
 | `templates/` | Report generators, config, sample snapshot and rendered sample output |
-| `prompts/` | Finance bot setup prompt and daily-use prompts |
+| `prompts/` | Finance bot setup prompt, daily-use prompts, and the browser-portal teach-once prompt |
 | `docs/routines.md` | Daily huddle and other routine prompts |
 | `docs/updates.md` | How the bot checks for and applies updates |
 | `VERSION` | Current release (semver) |

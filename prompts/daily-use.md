@@ -1,7 +1,9 @@
 # Daily-use prompts
 - "Sync my accounts and review new transactions with me, one at a time."
 - "How much did I spend at each vendor in January?"
-- "Who did I buy Christmas gifts for this year?"
+- "What did I buy for Riley, and how much?"
+- "Show my gift list with the prices hidden."
+- "Connect the accounts I use."
 - "Give Riley $200 of the Christmas total, and Avery $200."
 - "Set up who I'm buying for: Riley, then Avery. That's everyone."
 - "Keep last year's Christmas list for this year."

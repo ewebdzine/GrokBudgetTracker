@@ -1,6 +1,6 @@
 # Database map
 
-Postgres on Supabase, schema `public`. Built by `supabase/migrations/0001`-`0011` in order.
+Postgres on Supabase, schema `public`. Built by `supabase/migrations/0001`-`0012` in order.
 Money: bills, budgets, debts and allocations are positive; in `transactions`, **negative = money out, positive = money in**.
 Months are stored as the first day of the month (`2026-01-01`).
 
@@ -52,6 +52,8 @@ erDiagram
   debts ||--o{ transaction_allocations : "debt_id"
   people ||--o{ transaction_people : "person_id"
   transactions ||--o{ transaction_people : "transaction_id"
+  transactions ||--o{ order_items : "transaction_id"
+  people ||--o{ order_items : "person_id"
   people ||--o{ christmas_person_budgets : "person_id"
   spending_budgets ||--o{ christmas_person_budgets : "bucket_id"
   people ||--o{ christmas_bucket_people : "person_id"
@@ -120,7 +122,7 @@ Every money movement from any source.
 |---|---|---|
 | id | bigint PK | |
 | account_id | text not null -> accounts | Which registered account |
-| source | text | `plaid`, `venmo`, `paypal`, `csv`, `manual` |
+| source | text | `plaid`, `venmo`, `paypal`, `csv`, `manual`, `x_money`, `robinhood`, `webull`, `browser` |
 | external_id | text not null | Source's id (Plaid txn id, Venmo/PayPal id, CSV row hash, `manual-<date>-<n>`); `unique (account_id, source, external_id)` is the dedupe key |
 | plaid_id | text unique | Plaid transaction id; required when source = plaid |
 | date, amount, description | | Negative amount = money out |
@@ -266,6 +268,37 @@ Key/value JSON: `snowball` -> `{"extra_per_month": 200}`; `balances` -> `{"<acco
 
 `answer` is `offered` (the question was asked), `declined`, or `accepted`. `amount` is a whole number of dollars. `amount_skipped: true` means they wanted Christmas tracking and did not name an amount. `kept_existing_monthly_bucket: true` means a Christmas bucket already had a monthly amount, and that amount was left as it is. `christmas_prompt_due(date)` is true only when that date is in the season and this year has none of those three answers. See [workflows.md](workflows.md) (Christmas season).
 
+`connections` (0012, written by `save_connection_choice`, not by the migration): which read-only sources the user picked. A browser entry holds the portal name, an https URL, which vault holds the login, and the steps. It does not hold a password.
+
+```json
+{
+  "finance": {"status": "connected", "asked_at": "2026-01-02T15:00:00Z"},
+  "gmail": {"status": "connected", "asked_at": "2026-01-02T15:05:00Z"},
+  "venmo": {"status": "csv", "asked_at": "2026-01-02T15:06:00Z"},
+  "browser": [
+    {
+      "id": "example-credit-union",
+      "portal_name": "Example Credit Union",
+      "url": "https://example.com/credit-union",
+      "status": "taught",
+      "schedule": "daily",
+      "vault": "grok",
+      "skill_name": "example-credit-union-transactions",
+      "steps": "Open Activity. Export the CSV. Map date, description, and amount.",
+      "account_id": "cu-example"
+    }
+  ]
+}
+```
+
+See [CONNECTIONS.md](CONNECTIONS.md).
+
+### order_items (0012)
+One merchandise line on a charge. `allocated_amount` is the line after tax, shipping, and discounts are spread in. Lines on one charge sum to `abs(transactions.amount)`. `person_id` is who that line was for, after they answer. `image_url` and `product_url` are https links only. `image_path` is an optional file in the private `bill-documents` bucket. No card number, no credential, no tracking pixel. `transaction_people` is still the money split and is kept in step with these lines. It is not a second copy of the dollars.
+
+### person_purchases (0012)
+A view: person, year, item, amount, date, retailer, image and product links, and `christmas_year` when the charge is Christmas spending. Lines with no person are omitted. The shareable dashboard Page reads this. The PDFs do not.
+
 ## Views
 - **monthly_summary** (0002): one row per month with `income_expected`, `income_banked`, `other_income`, `fixed_planned`, `fixed_paid`, `fixed_left`, `fixed_left_count`, `one_offs_left`, `one_offs_left_count`, `spending_planned`, `spending_spent`.
 - **income** (0007): readable income table over income_events (excluding refunds): `date_received`, `amount`, `source_id`, `source_name`, `kind`, `account_id`, `transaction_id`, `month`, `notes`. Write to `income_events`.
@@ -281,6 +314,9 @@ Key/value JSON: `snowball` -> `{"extra_per_month": 200}`; `balances` -> `{"<acco
 - **christmas_spend_by_person** (0011): person portions for one `season_year`. A charge counts when its date is in that season (the day after Thanksgiving through December 31), or it is drawn against the Christmas bucket with an allocation `budget_month` in December of that year, or it is a January charge matched to that bucket (counted in the year before).
 - **christmas_person_status** (0011): spend plus optional sub-budget. `budget` and `remaining` are null when that person has no sub-budget.
 - **person_split_check** (0011): person portions versus the transaction amount. Committed rows have `remainder` 0. A transaction with no person rows is omitted.
+- **order_lines** (0012): order lines with the charge they belong to. The same `order_key` on more than one transaction is a partial shipment.
+- **order_item_check** (0012): allocated line totals versus the charge. Committed rows have `remainder` 0.
+- **person_purchases** (0012): person, year, item, amount, date, retailer, image URL, product URL. `christmas_year` is set for Christmas spending. Lines with no person are omitted. The shareable Page reads this. The PDFs do not.
 - **vendor_spend_by_month** (0010): one row per vendor per month. `spend` is money out as a positive number, `money_in` is refunds and other money in, `net` is money out minus money in. Transfers and income are excluded. Pending charges are included (the same row once it posts). Rows with no `vendor_id` are omitted.
 - **vendor_review_groups** (0010): one row per normalized description that still has transactions with no vendor. Columns: `description_key`, `latest_description`, `transactions`, `needs_review`, `first_seen`, `last_seen`, `spend`. Transfers, income and ignored descriptions are omitted. `select * from vendor_review_groups order by transactions desc, spend desc, last_seen desc` is the history-walk order (most frequent, then most spend). One answer covers every transaction in the group.
 
@@ -312,7 +348,11 @@ Key/value JSON: `snowball` -> `{"extra_per_month": 200}`; `balances` -> `{"<acco
 - **copy_christmas_from_last_year(on_date) returns jsonb** (0011): inserts this season's total, people, and sub-budgets as new rows from the previous season. Does not update or delete the previous season. If this season already has people, it does not overwrite them.
 - **remove_christmas_bucket_person(on_date, person_id) returns jsonb** (0011): removes that person from this season's list and their sub-budget for this season only.
 - **enforce_transaction_people_sum()** (0011): deferred trigger function behind the sum rule.
-- **dashboard_snapshot(p_month date) returns jsonb** (0002, bills extended 0009, vendors 0010, Christmas 0011): everything the report templates need for one month: `month`, `summary`, `balances`, `snowball`, `income_sources`, `income_events`, `bills` (instances joined to templates, including `autopay`, `payment_url`, `payment_instructions`, `vendor_id` and `vendor` from the template), `one_offs` (this month + unpaid older; the whole row, so `vendor_id` is included, plus `vendor` name), `budgets`, `transfers`, `transactions` (matched bill/one-off name, plus `vendor_id` and `vendor`), `vendor_spend` (from `vendor_spend_by_month` for that month), `debts` (with paid to date). Report pages show an Autopay marker only. They do not print the URL, the instructions, or a vendor chart. `vendor` and `vendor_spend` are for a chat receipt when someone asks. `christmas_by_person` is the season's spend by person, including `budget` and `remaining` (both null when that person has no sub-budget). `christmas_budget` is the season total (`planned`, `spent`, `remaining`, `sub_budgets`, `unassigned`, `over_total`). Both are filled for November and December. Other months get `[]` and null. Pages show the list only when it has rows.
+- **order_lookup_merchant(description) returns text** (0012): `amazon`, `walmart`, `target`, or `shop` from the bank description. Null otherwise. A hint for order lookup, not a category.
+- **save_order_items(...)** (0012): replace the lines on one charge. Spreads tax, shipping, and discounts in proportion to item prices and rounds to the cent. Stores image and product URLs and refuses a tracking pixel. Does not write `transaction_people`.
+- **assign_order_item_people(transaction_id, assignments) returns jsonb** (0012): set who each line is for, then write `transaction_people` from the line amounts so they match the charge. A mix of a person and "not for anyone" is rejected.
+- **save_connection_choice(source, status, detail) returns jsonb** (0012): record one source under `settings.connections`. Refuses a password, PIN, card number, or one-time code.
+- **dashboard_snapshot(p_month date) returns jsonb** (0002, bills extended 0009, vendors 0010, Christmas 0011, purchases 0012): everything the report templates need for one month, plus `person_purchases` (every saved line, so the Page can filter by year). The monthly PDFs ignore `person_purchases`. `christmas_by_person` and `christmas_budget` stay as in 0011.
 
 ## How the pieces work
 - **Bills -> instances**: templates are the plan; at month rollover the bot inserts one `bill_instances` row per active template (`amount = default_amount`, `due_date` from `due_day`). Autopay, where to pay, and any steps Grok has recorded stay on the template. Matching a transaction sets `matched_bill_instance` and moves the instance to `cleared`. An autopay bill still goes unpaid -> cleared when the draft posts; the user does not pay it by hand.
